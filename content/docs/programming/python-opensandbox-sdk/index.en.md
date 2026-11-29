@@ -80,7 +80,7 @@ sandbox = await Sandbox.create(
 
 [Code 3] shows declaring **Renew-on-Access**. Instead of calling `renew()` explicitly on every request, declaring a renewal policy at creation time automatically extends the expiration on every access observed by the gateway/proxy. This works only if the platform operator has enabled `[renew_intent]` in the OpenSandbox Server configuration (config.toml).
 
-## 2. Using Sandbox Pools
+## 2. Using Pools
 
 Sandbox creation takes seconds due to pod scheduling and image pulls. A pool removes this creation latency from the request path by preparing sandboxes in advance, and it can be used in two ways: the **SDK Pool**, which the SDK implements itself at the client level, and the **Controller Pool**, where the OpenSandbox Controller maintains pre-warmed pods.
 

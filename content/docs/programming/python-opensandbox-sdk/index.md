@@ -80,7 +80,7 @@ sandbox = await Sandbox.create(
 
 [Code 3]은 **Renew-on-Access**를 선언하는 과정을 나타내고 있다. 매 요청마다 명시적으로 `renew()`를 호출하는 대신 생성 시점에 Renewal Policy를 선언하면, Gateway/Proxy가 관측한 접근마다 만료 시각이 자동으로 연장된다. Platform 운영자가 OpenSandbox Server 설정(config.toml)에 `[renew_intent]`를 활성화해둔 경우에만 동작한다.
 
-## 2. Sandbox Pool 이용
+## 2. Pool 이용
 
 Sandbox 생성은 Pod Scheduling과 Image Pull 때문에 수 초가 소요된다. Pool은 Sandbox를 미리 준비해두어 이 생성 지연을 요청 경로에서 제거하며, SDK가 Client Level에서 자체 구현한 **SDK Pool**과 OpenSandbox Controller가 Pre-Warmed Pod를 유지하는 **Controller Pool** 두 가지 방식으로 이용할 수 있다.
 
