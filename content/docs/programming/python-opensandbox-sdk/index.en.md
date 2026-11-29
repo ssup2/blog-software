@@ -284,12 +284,17 @@ from opensandbox.pool import (
     PoolCreationSpec,
 )
 
+# Runs once per warmed-up sandbox before it enters the idle pool
+async def prepare(sandbox):
+    await sandbox.commands.run("pip install requests pandas")
+
 pool = AsyncSandboxPool(
     pool_name="agent-pool",
     max_idle=5,                                 # Number of pre-created idle sandboxes
-    state_store=InMemoryAsyncPoolStateStore(),  # Swap for the Redis store to share across replicas
+    state_store=InMemoryAsyncPoolStateStore(),  # Swap for the Redis store to share across clients
     connection_config=config,
     creation_spec=PoolCreationSpec(image="python:3.11"),
+    warmup_sandbox_preparer=prepare,
 )
 await pool.start()   # Warm up idle sandboxes in the background
 
@@ -297,11 +302,15 @@ await pool.start()   # Warm up idle sandboxes in the background
 sandbox = await pool.acquire(sandbox_timeout=timedelta(minutes=30))
 ```
 
-[Code 11] shows taking a pre-created sandbox from a sandbox pool. Sandbox creation takes seconds due to pod scheduling and image pulls, and the pool removes this creation latency from the request path by pre-creating `max_idle` sandboxes and returning one immediately on `acquire()`. Whatever is taken out is automatically replenished by a background reconcile process that keeps the idle count at the `max_idle` level, and idle sandboxes nearing their TTL are also reclaimed and replaced with new ones.
+[Code 11] shows taking a pre-created sandbox from a sandbox pool. Sandbox creation takes seconds due to pod scheduling and image pulls, and the pool removes this creation latency from the request path by pre-creating `max_idle` sandboxes and returning one immediately on `acquire()`. Since ownership of an acquired sandbox transfers to the caller, from then on it is used exactly like an ordinary sandbox, including `destroy()` and `close()`.
 
-When no idle sandbox is available, the default policy falls back to creating one on the spot, and since ownership of an acquired sandbox transfers to the caller, clean it up with `destroy()` after use like any other sandbox. The `warmup_sandbox_preparer` hook can perform preparation work such as package installation in advance during warmup.
+Whatever is taken out is automatically replenished by a background reconcile process the SDK runs internally, keeping the idle count at the `max_idle` level, and idle sandboxes nearing their TTL are also reclaimed and replaced with new ones. When no idle sandbox is available, the default policy falls back to creating one on the spot. During the warmup stage, the `warmup_sandbox_preparer` hook can perform preparation work such as package installation in advance.
 
-`state_store` is the store that holds the pool's state: the list of idle sandboxes (`sandboxId` and expiration time), counters such as the idle count, and the primary lock that elects the replenishment owner. The bundled `InMemoryAsyncPoolStateStore` keeps the state in process memory, so it is for a single process only. Swapping it for the Redis-backed `AsyncRedisPoolStateStore` lets multiple backend replicas share one pool, and even then only the one replica holding the primary lock performs warmup and replenishment, so no duplicate creation occurs.
+`state_store` is the store that holds the pool's state: the list of idle sandboxes (`sandboxId` and expiration time), counters such as the idle count, and the primary lock that elects the replenishment owner. All state is keyed by `pool_name`. The bundled `InMemoryAsyncPoolStateStore` keeps the state in process memory, so it is for a single process only, and the idle list is lost when the process restarts. The existing idle sandboxes are not removed immediately in that case — they remain on the server holding resources, unused, until each one's lifetime (`idle_timeout`, 24 hours by default) expires.
+
+The Redis-backed `AsyncRedisPoolStateStore`, on the other hand, keeps the state outside the process. Processes looking at the same Redis share the same pool state just by specifying the same `pool_name`, so a restarted process takes over the idle list as-is, and multiple clients can share one pool. Even then, only the one client holding the primary lock performs warmup and replenishment, so no duplicate creation occurs.
+
+One thing to note is that this pool does not use the Pool custom resource provided by the OpenSandbox Controller — it is a feature implemented at the SDK level on top of the ordinary create/connect APIs. The server and the controller are therefore unaware of the pool's existence, and the client itself is the pool's managing entity.
 
 ## 8. Sync API
 

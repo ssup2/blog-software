@@ -284,12 +284,17 @@ from opensandbox.pool import (
     PoolCreationSpec,
 )
 
+# Runs once per warmed-up sandbox before it enters the idle pool
+async def prepare(sandbox):
+    await sandbox.commands.run("pip install requests pandas")
+
 pool = AsyncSandboxPool(
     pool_name="agent-pool",
     max_idle=5,                                 # Number of pre-created idle sandboxes
-    state_store=InMemoryAsyncPoolStateStore(),  # Swap for the Redis store to share across replicas
+    state_store=InMemoryAsyncPoolStateStore(),  # Swap for the Redis store to share across clients
     connection_config=config,
     creation_spec=PoolCreationSpec(image="python:3.11"),
+    warmup_sandbox_preparer=prepare,
 )
 await pool.start()   # Warm up idle sandboxes in the background
 
@@ -297,11 +302,15 @@ await pool.start()   # Warm up idle sandboxes in the background
 sandbox = await pool.acquire(sandbox_timeout=timedelta(minutes=30))
 ```
 
-[Code 11]은 Sandbox Pool로 미리 생성해둔 Sandbox를 꺼내 쓰는 과정을 나타내고 있다. Sandbox 생성은 Pod Scheduling과 Image Pull 때문에 수 초가 소요되는데, Pool은 `max_idle` 개수만큼 Sandbox를 미리 생성해두고 `acquire()` 시 즉시 반환하여 요청 경로에서 생성 지연을 제거한다. 꺼내 쓴 만큼은 Background의 Reconcile 과정이 자동으로 보충하여 idle 수를 `max_idle` 수준으로 유지하며, TTL이 임박한 idle Sandbox도 회수 후 새것으로 교체된다.
+[Code 11]은 Sandbox Pool로 미리 생성해둔 Sandbox를 꺼내 쓰는 과정을 나타내고 있다. Sandbox 생성은 Pod Scheduling과 Image Pull 때문에 수 초가 소요되는데, Pool은 `max_idle` 개수만큼 Sandbox를 미리 생성해두고 `acquire()` 시 즉시 반환하여 요청 경로에서 생성 지연을 제거한다. `acquire()`로 꺼낸 Sandbox의 소유권은 호출자에게 넘어오기 때문에, 이후에는 `destroy()`, `close()`를 포함하여 일반 Sandbox와 동일하게 이용하면 된다.
 
-Idle Sandbox가 없으면 기본 정책에 따라서 즉석 생성으로 폴백하며, `acquire()`로 꺼낸 Sandbox의 소유권은 호출자에게 넘어오기 때문에 사용 후에는 일반 Sandbox처럼 `destroy()`로 정리한다. `warmup_sandbox_preparer` Hook으로 Package 설치 같은 준비 작업을 Warmup 단계에 미리 수행해둘 수도 있다.
+꺼내 쓴 만큼은 SDK가 내부적으로 수행하는 Background Reconcile 과정이 자동으로 보충하여 idle 수를 `max_idle` 수준으로 유지하며, TTL이 임박한 idle Sandbox도 회수 후 새것으로 교체된다. Idle Sandbox가 없으면 기본 정책에 따라서 즉석 생성으로 폴백한다. Warmup 단계에는 `warmup_sandbox_preparer` Hook으로 Package 설치 같은 준비 작업을 미리 수행해둘 수 있다.
 
-`state_store`는 Pool의 상태를 보관하는 저장소이다. idle Sandbox 목록(`sandboxId`와 만료 시각), idle 수량 Counter, 그리고 보충 담당자를 선출하는 Primary Lock이 여기에 저장된다. 기본 제공되는 `InMemoryAsyncPoolStateStore`는 상태를 Process 메모리에 두기 때문에 단일 Process 전용이다. Redis 기반 `AsyncRedisPoolStateStore`로 교체하면 다수의 Backend Replica가 하나의 Pool을 공유할 수 있으며, 이 경우에도 Primary Lock을 잡은 하나의 Replica만 Warmup과 보충을 수행하기 때문에 중복 생성은 발생하지 않는다.
+`state_store`는 Pool의 상태를 보관하는 저장소이다. idle Sandbox 목록(`sandboxId`와 만료 시각), idle 수량 Counter, 그리고 보충 담당자를 선출하는 Primary Lock이 여기에 저장되며, 모든 상태는 `pool_name`을 Key로 구분된다. 기본 제공되는 `InMemoryAsyncPoolStateStore`는 상태를 Process 메모리에 두기 때문에 단일 Process 전용이며, Process가 재시작되면 idle 목록을 잃어버린다. 이때 기존 idle Sandbox가 즉시 제거되는 것은 아니고, 재사용되지 못한 채 각자의 수명(`idle_timeout`, 기본 24시간)이 만료될 때까지 Server에 남아 Resource를 점유한다.
+
+반면 Redis 기반 `AsyncRedisPoolStateStore`는 상태를 Process 밖에 보존한다. 동일한 Redis를 바라보는 Process들은 동일한 `pool_name`을 지정하는 것만으로 같은 Pool 상태를 공유하기 때문에, 재시작한 Process가 idle 목록을 그대로 이어받고 다수의 Client가 하나의 Pool을 나눠 쓸 수 있다. 이 경우에도 Primary Lock을 잡은 하나의 Client만 Warmup과 보충을 수행하기 때문에 중복 생성은 발생하지 않는다.
+
+한 가지 유의할 점은 이 Pool이 OpenSandbox Controller가 제공하는 Pool Custom Resource를 이용하는 것이 아니라, SDK Level에서 일반 생성/접속 API 위에 자체 구현된 기능이라는 것이다. 따라서 Server와 Controller는 Pool의 존재를 알지 못하며, Pool의 관리 주체는 Client 자신이다.
 
 ## 8. Sync API
 
