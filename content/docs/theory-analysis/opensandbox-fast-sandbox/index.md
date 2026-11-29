@@ -5,6 +5,8 @@ draft: true
 
 OpenSandbox의 고속 Sandbox 실행 경로인 Fast Sandbox의 동작 구조를 분석한다. [OpenSandbox BatchSandbox](../opensandbox-batch-sandbox/) 글에서 분석한 Pod 기반 실행 모델은 Pod 생성과 Container Cold Boot 때문에 기동에 초 단위의 시간이 소요되고, Pause/Resume시 Snapshot이 Registry를 왕복하기 때문에 수십 초 이상이 소요된다. Fast Sandbox는 미리 빌드된 Golden Image Snapshot을 Firecracker MicroVM으로 복원하는 방식으로 ms 단위의 기동 시간을 제공하며, Memory 상태까지 보존하는 Live Snapshot과 자동 Idle-Pause/Wake를 지원하는 별도의 실행 경로이다. 분석 기준 Version은 v1.2.1이다.
 
+<!--more-->
+
 ## 1. Architecture
 
 {{< figure caption="[Figure 1] Fast Sandbox Architecture" src="images/fast-sandbox-architecture.png" width="1000px" >}}

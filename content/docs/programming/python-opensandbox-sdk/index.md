@@ -4,6 +4,8 @@ title: Python OpenSandbox SDK
 
 Python OpenSandbox SDK의 이용 방법을 정리한다. API Reference의 나열보다는 Sandbox를 실제 서비스에서 이용할 때 반복되는 패턴을 중심으로 정리한다. 예제는 SDK의 기본 표면인 Async API를 기준으로 한다. 분석 기준 Version은 v1.2.1이다.
 
+<!--more-->
+
 ## 1. Lifecycle 및 연결 관리
 
 SDK는 단독으로 동작하지 않으며, 모든 요청을 **OpenSandbox Server**의 REST API로 전달하는 Client로 동작한다. 따라서 SDK를 이용하려면 먼저 `ConnectionConfig`를 통해서 OpenSandbox Server의 주소와 **API Key**를 설정해야 한다. `domain`과 `api_key`를 생략하면 각각 `OPEN_SANDBOX_DOMAIN`과 `OPEN_SANDBOX_API_KEY` 환경변수를 읽기 때문에, API Key를 Code에 하드코딩하지 않고 주입할 수 있다.

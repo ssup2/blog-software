@@ -4,6 +4,8 @@ title: Python OpenSandbox SDK
 
 Summarizes how to use the Python OpenSandbox SDK. Rather than enumerating the API reference, this article focuses on patterns that recur when using sandboxes in real services. Examples use the async API, which is the SDK's primary surface. Based on v1.2.1.
 
+<!--more-->
+
 ## 1. Lifecycle and Connection Management
 
 The SDK does not operate on its own — it acts as a client that forwards every request to the REST API of the **OpenSandbox Server**. Therefore, to use the SDK, the OpenSandbox Server address and the **API Key** must first be configured through `ConnectionConfig`. When `domain` and `api_key` are omitted, they are read from the `OPEN_SANDBOX_DOMAIN` and `OPEN_SANDBOX_API_KEY` environment variables respectively, so the API key can be injected without hardcoding it in the code.

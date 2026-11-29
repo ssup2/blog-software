@@ -5,6 +5,8 @@ draft: true
 
 Analyzes the behavior of Fast Sandbox, OpenSandbox's fast sandbox execution path. The pod-based execution model analyzed in the [OpenSandbox BatchSandbox](../opensandbox-batch-sandbox/) article takes seconds to start due to pod creation and container cold boot, and pause/resume takes tens of seconds or more because snapshots make a round trip through a registry. Fast Sandbox is a separate execution path that provides millisecond-level startup time by restoring pre-built golden image snapshots as Firecracker microVMs, and supports live snapshots that preserve memory state as well as automatic idle-pause/wake. The analysis is based on v1.2.1.
 
+<!--more-->
+
 ## 1. Architecture
 
 {{< figure caption="[Figure 1] Fast Sandbox Architecture" src="images/fast-sandbox-architecture.png" width="1000px" >}}

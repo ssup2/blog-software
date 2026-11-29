@@ -5,6 +5,8 @@ draft: true
 
 OpenSandbox의 기본 Sandbox 실행 모델인 BatchSandbox의 동작 구조를 분석한다. BatchSandbox는 Sandbox를 Kubernetes Pod로 실행하는 OpenSandbox의 1급 Workload Provider이며, Volume Lifecycle 관리, Egress 제약, Snapshot 기반 Pause/Resume 같은 OpenSandbox 기능 대부분이 BatchSandbox를 기준으로 제공된다. OpenSandbox의 전체 Architecture는 [OpenSandbox Architecture](../opensandbox-architecture/) 글에서 분석하였으며, 본 글은 BatchSandbox 경로의 상세 동작에 집중한다. 분석 기준 Version은 v1.2.1이다.
 
+<!--more-->
+
 ## 1. BatchSandbox 동작 구조
 
 {{< figure caption="[Figure 1] BatchSandbox 생성 과정과 Sandbox Pod 구조" src="images/batchsandbox-flow.png" width="1000px" >}}

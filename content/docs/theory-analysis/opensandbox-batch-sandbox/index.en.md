@@ -5,6 +5,8 @@ draft: true
 
 Analyzes the behavior of BatchSandbox, OpenSandbox's default sandbox execution model. BatchSandbox is OpenSandbox's first-class workload provider that runs sandboxes as Kubernetes pods, and most OpenSandbox features, including volume lifecycle management, egress restriction, and snapshot-based pause/resume, are provided based on BatchSandbox. The overall OpenSandbox architecture is analyzed in the [OpenSandbox Architecture](../opensandbox-architecture/) article, and this article focuses on the detailed behavior of the BatchSandbox path. The analysis is based on v1.2.1.
 
+<!--more-->
+
 ## 1. BatchSandbox Mechanics
 
 {{< figure caption="[Figure 1] BatchSandbox Creation Flow and Sandbox Pod Structure" src="images/batchsandbox-flow.png" width="1000px" >}}
