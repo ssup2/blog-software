@@ -1,6 +1,5 @@
 ---
 title: OpenSandbox Architecture
-draft: true
 ---
 
 OpenSandbox의 Architecture를 분석한다. OpenSandbox는 AI Agent가 생성한 Code 실행처럼 신뢰할 수 없는 Workload를 격리된 환경에서 실행하기 위한 Sandbox Platform이며, Sandbox의 Lifecycle을 REST API로 추상화하여 제공한다. OpenSandbox는 단일 Host에서 동작하는 Docker Runtime과 Kubernetes Runtime을 지원하지만, Docker Runtime은 개발 및 단일 Host PoC 용도이기 때문에 본 글에서는 Kubernetes Runtime을 기준으로 분석한다. 분석 기준 Version은 v1.2.1이다.
