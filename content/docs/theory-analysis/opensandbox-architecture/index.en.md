@@ -126,7 +126,7 @@ The detailed spec of per-sandbox `networkPolicy`, along with volumes and snapsho
 
 ## 7. References
 
-* [https://github.com/opensandbox-group/OpenSandbox](https://github.com/opensandbox-group/OpenSandbox)
-* [https://github.com/opensandbox-group/OpenSandbox/blob/main/server/configuration.md](https://github.com/opensandbox-group/OpenSandbox/blob/main/server/configuration.md)
-* [https://github.com/opensandbox-group/OpenSandbox/tree/main/manifests](https://github.com/opensandbox-group/OpenSandbox/tree/main/manifests)
-* [https://github.com/kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox)
+* OpenSandbox GitHub: [https://github.com/opensandbox-group/OpenSandbox](https://github.com/opensandbox-group/OpenSandbox)
+* OpenSandbox Server Configuration: [https://github.com/opensandbox-group/OpenSandbox/blob/main/server/configuration.md](https://github.com/opensandbox-group/OpenSandbox/blob/main/server/configuration.md)
+* OpenSandbox Manifests: [https://github.com/opensandbox-group/OpenSandbox/tree/main/manifests](https://github.com/opensandbox-group/OpenSandbox/tree/main/manifests)
+* Kubernetes agent-sandbox: [https://github.com/kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox)

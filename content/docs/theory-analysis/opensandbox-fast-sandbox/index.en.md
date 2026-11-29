@@ -86,7 +86,7 @@ One caveat is that the only recording point for activity is the ingress gateway.
 
 ## 5. References
 
-* [https://github.com/opensandbox-group/OpenSandbox](https://github.com/opensandbox-group/OpenSandbox)
-* [https://github.com/opensandbox-group/fast-sandbox](https://github.com/opensandbox-group/fast-sandbox)
-* [https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/guides/auto-pause-wake.md](https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/guides/auto-pause-wake.md)
-* [https://github.com/opensandbox-group/fast-sandbox/blob/main/docs/concepts/scheduling-and-capacity.md](https://github.com/opensandbox-group/fast-sandbox/blob/main/docs/concepts/scheduling-and-capacity.md)
+* OpenSandbox GitHub: [https://github.com/opensandbox-group/OpenSandbox](https://github.com/opensandbox-group/OpenSandbox)
+* Fast Sandbox GitHub: [https://github.com/opensandbox-group/fast-sandbox](https://github.com/opensandbox-group/fast-sandbox)
+* OpenSandbox Auto Pause/Wake Guide: [https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/guides/auto-pause-wake.md](https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/guides/auto-pause-wake.md)
+* Fast Sandbox Scheduling and Capacity: [https://github.com/opensandbox-group/fast-sandbox/blob/main/docs/concepts/scheduling-and-capacity.md](https://github.com/opensandbox-group/fast-sandbox/blob/main/docs/concepts/scheduling-and-capacity.md)
