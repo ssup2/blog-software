@@ -6,7 +6,9 @@ Summarizes how to use the Python OpenSandbox SDK. Rather than enumerating the AP
 
 ## 1. Lifecycle and Connection Management
 
-The SDK does not operate on its own — it acts as a client that forwards every request to the REST API of the **OpenSandbox Server**. Therefore, to use the SDK, the OpenSandbox Server address and the **API Key** must first be configured through `ConnectionConfig`. When omitted, the two values are read from the `OPEN_SANDBOX_DOMAIN` and `OPEN_SANDBOX_API_KEY` environment variables, so the API key can be injected without hardcoding it in the code. In a **single-tenant** setup, the entire server shares one API key, so every caller creates sandboxes in the same space. In a **multi-tenant** setup, each tenant is issued its own API key, and the namespace and ownership of created sandboxes are separated by the key in use, allowing multiple teams or services to share one server in isolation.
+The SDK does not operate on its own — it acts as a client that forwards every request to the REST API of the **OpenSandbox Server**. Therefore, to use the SDK, the OpenSandbox Server address and the **API Key** must first be configured through `ConnectionConfig`. When `domain` and `api_key` are omitted, they are read from the `OPEN_SANDBOX_DOMAIN` and `OPEN_SANDBOX_API_KEY` environment variables respectively, so the API key can be injected without hardcoding it in the code.
+
+In a **single-tenant** setup, the entire server shares one API key, so every caller creates sandboxes in the same space. In a **multi-tenant** setup, each tenant is issued its own API key, and the namespace and ownership of created sandboxes are separated by the key in use, allowing multiple teams or services to share one server in isolation.
 
 ```python {caption="[Code 1] Basic Lifecycle and Connection Management"}
 import asyncio
@@ -29,7 +31,7 @@ async def main():
     )
     try:
         execution = await sandbox.commands.run("python -V")
-        print(execution.logs.stdout[0].text)
+        print(execution.logs.stdout[0].text)  # e.g. Python 3.11.x
     finally:
         await sandbox.destroy()         # kill() + close()
 
@@ -42,6 +44,8 @@ asyncio.run(main())
 * **`close()`** : Only closes the client-side session without sending any termination request to the remote sandbox. The sandbox therefore keeps running in the cluster and holding resources until its TTL expires.
 
 ```python {caption="[Code 2] Reattaching and Renewing"}
+# Create a sandbox and store its ID externally (e.g. DB) —
+# reattachment usually happens later or in another process
 sandbox = await Sandbox.create("python:3.11", connection_config=config)
 sandbox_id = sandbox.id
 
@@ -55,7 +59,7 @@ sandbox = await Sandbox.connect(sandbox_id, connection_config=config)
 await sandbox.renew(timedelta(minutes=30))
 
 info = await sandbox.get_info()
-print(info.status.state, info.expires_at)
+print(info.status.state, info.expires_at)  # e.g. RUNNING 2026-11-29 12:30:00+00:00
 ```
 
 [Code 2] shows closing only the client-side session and then reattaching to the still-running sandbox to extend its lifetime. Since the remote sandbox keeps running after `close()`, keeping just the `sandboxId` allows reattaching with `Sandbox.connect()` — from the same process or from a separate one. `Sandbox.connect()` is not a resume — it attaches to a running sandbox — and `renew()` resets the expiration relative to the current time.
@@ -76,9 +80,9 @@ sandbox = await Sandbox.create(
 
 [Code 3] shows declaring **Renew-on-Access**. Instead of calling `renew()` explicitly on every request, declaring a renewal policy at creation time automatically extends the expiration on every access observed by the gateway/proxy. This works only if the platform operator has enabled `[renew_intent]` in the OpenSandbox Server configuration (config.toml).
 
-## 2. Code Execution and File Transfer
+## 2. Command Execution and File Transfer
 
-```python {caption="[Code 4] Code Execution and File Transfer"}
+```python {caption="[Code 4] Command Execution and File Transfer"}
 from opensandbox.models.filesystem import WriteEntry
 
 # Upload files
@@ -93,7 +97,7 @@ execution = await sandbox.commands.run("cd /workspace && python main.py")
 content = await sandbox.files.read_file("/workspace/result.json")
 ```
 
-[Code 4] shows uploading a file, executing it through the shell, and downloading the resulting file. Code execution and file transfer are handled by `execd` injected into the sandbox pod as init, and are used in the SDK through the `commands` (shell) and `files` sub-objects of the `Sandbox` object. The `codes` feature, which runs code snippets directly through an interpreter without uploading a file, is provided by the separate Code Interpreter SDK that extends the Sandbox SDK.
+[Code 4] shows uploading a file, executing it through the shell, and downloading the resulting file. Command execution and file transfer are handled by `execd` injected into the sandbox pod as init, and are used in the SDK through the `commands` (shell) and `files` sub-objects of the `Sandbox` object.
 
 ```python {caption="[Code 5] Streaming and Background Execution of Long-Running Commands"}
 from opensandbox.models.execd import RunCommandOpts, ExecutionHandlers
@@ -112,11 +116,22 @@ execution = await sandbox.commands.run(
     handlers=ExecutionHandlers(on_stdout=on_stdout),
 )
 
-# Fire-and-forget: detach the command and return immediately
-await sandbox.commands.run("python warmup.py", opts=RunCommandOpts(background=True))
+# Fire-and-forget: detach the command and return immediately with an execution handle.
+# The command keeps running inside the sandbox (until the sandbox TTL expires),
+# even if the client closes its session
+background = await sandbox.commands.run(
+    "python warmup.py",
+    opts=RunCommandOpts(background=True),
+)
+
+# Later: fetch the detached command's output incrementally by cursor
+logs = await sandbox.commands.get_background_command_logs(background.id)
+print(logs.content, logs.cursor)  # e.g. warming up... 42
 ```
 
 [Code 5] shows receiving the output of a long-running command in real time, and detaching a command into the background to return immediately. Since stdout/stderr can be streamed through async callbacks registered in `handlers`, this fits relaying an AI agent's work logs to users in real time. Through `opts`, a per-command `timeout` can be set along with the working directory and per-command environment variables, and this `timeout` applies only to that command, independently of the sandbox's lifetime (TTL).
+
+With `background=True`, the call returns immediately with just an execution handle without waiting for the command to finish, and the command keeps running inside the sandbox. Output is not collected at return time; instead, it can be queried afterwards with cursor-based reads by calling `commands.get_background_command_logs()` with the handle's `id`. Since the command runs inside the sandbox, it keeps running even if the client closes its session with `close()`, but it terminates together with the sandbox when the TTL expires.
 
 ## 3. Using Volumes
 
@@ -178,7 +193,7 @@ Volume(
 
 [Code 7] shows declaring one-off scratch space as an **ephemeral PVC**. A sandbox's default writable space is the container layer, which has no capacity guarantee, and writing large amounts of data there pressures the node's disk and can cause evictions. So for work that produces large intermediate artifacts that do not need preservation — processing large datasets, builds — it is safer to declare an ephemeral PVC and get an independent volume with a guaranteed size per run. Here, ephemeral refers to the PVC's lifetime, not the storage medium — it does not use Kubernetes node-local ephemeral storage (emptyDir), but is a regular PVC that is deleted along with the sandbox's termination.
 
-When the sandbox terminates, the server cleans up the PVC as well, so no separate cleanup is needed. An ephemeral PVC is exclusively owned by the sandbox that created it, so generate a unique `claimName` per run; another sandbox attempting to mount the same name is rejected with `409 CONFLICT`.
+When the sandbox terminates, the server cleans up the ephemeral PVC as well, so no separate cleanup is needed. An ephemeral PVC is exclusively owned by the sandbox that created it, so generate a unique `claimName` per run; another sandbox attempting to mount the same name is rejected with `409 CONFLICT`.
 
 ## 4. Egress Restriction
 
@@ -210,21 +225,28 @@ Rules are divided by the `target` value into **domain-based** (FQDNs, wildcard d
 ```python {caption="[Code 9] Accessing an In-Sandbox HTTP Server Endpoint"}
 import time
 
-# Start an HTTP server inside the sandbox in the background
+# Start an HTTP server listening on port 8000 inside the sandbox (background)
 await sandbox.commands.run(
     "python -m http.server 8000",
     opts=RunCommandOpts(background=True),
 )
 
-# Resolve the externally reachable endpoint for the port
+# Resolve the externally reachable endpoint for port 8000
 endpoint = await sandbox.get_endpoint(8000)
+# e.g. gw.opensandbox.example.com {'OpenSandbox-Ingress-To': '<sandbox-id>-8000'}
 print(endpoint.endpoint, endpoint.headers)
 
 # Signed endpoint with a route token expiring at the given Unix time
 signed = await sandbox.get_signed_endpoint(8000, expires=int(time.time()) + 600)
+# e.g. gw.opensandbox.example.com
+#      {'OpenSandbox-Ingress-To': '<sandbox-id>-8000-<expires>-<signature>',
+#       'OpenSandbox-Secure-Access': '<per-sandbox-access-token>'}
+print(signed.endpoint, signed.headers)
 ```
 
-[Code 9] shows starting an HTTP server inside the sandbox and obtaining an externally reachable endpoint. When serving an HTTP server inside the sandbox, such as Jupyter or a preview server, `get_endpoint()` returns the access address for the port. The returned address is either the sandbox's direct address or an address through the ingress gateway, depending on the server's ingress configuration, and the headers included in `headers` must be sent with every request. When Secure Access is enabled on the server, `get_signed_endpoint()` returns a signed endpoint valid only until the given time, which fits temporary URLs for sharing results externally.
+[Code 9] shows starting an HTTP server inside the sandbox and obtaining an externally reachable endpoint. When serving an HTTP server inside the sandbox, such as Jupyter or a preview server, `get_endpoint()` returns the access address for the port. Depending on the server's ingress configuration, the returned address either connects directly to the sandbox or goes through the ingress gateway, and `headers` carries the headers required to access the endpoint. Typically it contains the `OpenSandbox-Ingress-To` header — route information for the ingress gateway to find the target sandbox and port to forward the request to — and it must be sent with every request. It is empty in configurations that do not need it.
+
+When Secure Access is enabled on the server, `get_signed_endpoint()` returns a signed endpoint valid only until the given time, which fits temporary URLs for sharing results externally. In this case, `headers` additionally carries the `OpenSandbox-Secure-Access` header, a per-sandbox access token, and the gateway rejects requests with a missing or mismatched token.
 
 ## 6. Pause/Resume
 
@@ -275,9 +297,11 @@ await pool.start()   # Warm up idle sandboxes in the background
 sandbox = await pool.acquire(sandbox_timeout=timedelta(minutes=30))
 ```
 
-[Code 11] shows taking a pre-created sandbox from a sandbox pool. Sandbox creation takes seconds due to pod scheduling and image pulls, and the pool removes this creation latency from the request path by pre-creating `max_idle` sandboxes and returning one immediately on `acquire()`. When no idle sandbox is available, the default policy falls back to creating one on the spot, and since ownership of an acquired sandbox transfers to the caller, clean it up with `destroy()` after use like any other sandbox. Swapping the state store for the Redis store lets multiple backend replicas share one pool, and the `warmup_sandbox_preparer` hook can perform preparation work such as package installation in advance during warmup.
+[Code 11] shows taking a pre-created sandbox from a sandbox pool. Sandbox creation takes seconds due to pod scheduling and image pulls, and the pool removes this creation latency from the request path by pre-creating `max_idle` sandboxes and returning one immediately on `acquire()`. Whatever is taken out is automatically replenished by a background reconcile process that keeps the idle count at the `max_idle` level, and idle sandboxes nearing their TTL are also reclaimed and replaced with new ones.
 
-One thing to note is that this is a different feature from Fast Sandbox's SandboxPool custom resource, sharing only the name. Fast Sandbox's pool is a server-side feature where the controller maintains worker pods that host microVMs, whereas this pool is a client library feature that pre-creates regular sandboxes.
+When no idle sandbox is available, the default policy falls back to creating one on the spot, and since ownership of an acquired sandbox transfers to the caller, clean it up with `destroy()` after use like any other sandbox. The `warmup_sandbox_preparer` hook can perform preparation work such as package installation in advance during warmup.
+
+`state_store` is the store that holds the pool's state: the list of idle sandboxes (`sandboxId` and expiration time), counters such as the idle count, and the primary lock that elects the replenishment owner. The bundled `InMemoryAsyncPoolStateStore` keeps the state in process memory, so it is for a single process only. Swapping it for the Redis-backed `AsyncRedisPoolStateStore` lets multiple backend replicas share one pool, and even then only the one replica holding the primary lock performs warmup and replenishment, so no duplicate creation occurs.
 
 ## 8. Sync API
 
@@ -293,7 +317,7 @@ config = ConnectionConfigSync(
 sandbox = SandboxSync.create("python:3.11", connection_config=config)
 try:
     execution = sandbox.commands.run("python -V")
-    print(execution.logs.stdout[0].text)
+    print(execution.logs.stdout[0].text)  # e.g. Python 3.11.x
 finally:
     sandbox.destroy()
 ```
