@@ -113,7 +113,7 @@ d.text(475, 348, "Watch/Reconcile", fs=FS-2)
 d.arrow([(760, 295), (920, 295)], label="Create Pod", ly=282)
 d.arrow([(420, 175), (500, 175), (500, 445), (530, 445)], label="templateId", lx=500, ly=392)
 d.arrow([(140, 200), (170, 200), (170, 455), (240, 455)])
-d.arrow([(420, 470), (465, 470), (465, 555), (860, 555), (860, 345), (920, 345)], label="Sandbox Traffic", lx=662, ly=542)
+d.arrow([(420, 470), (465, 470), (465, 555), (860, 555), (860, 200), (950, 200)], label="Sandbox Traffic (Exec/File API 포함)", lx=662, ly=542)
 d.arrow([(420, 595), (880, 595)], label="Container Log 수집", lx=650, ly=582, dashed=True)
 d.save(f"{BASE}/opensandbox-architecture/images/opensandbox-architecture.png")
 

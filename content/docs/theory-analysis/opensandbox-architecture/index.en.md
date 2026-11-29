@@ -46,7 +46,7 @@ Authentication and sandbox access routing use the following dedicated HTTP heade
 The lifecycle API provided by the server exposes the same endpoints regardless of the execution path, and only the internal implementation differs depending on the execution path.
 
 * **Create** : Creates a sandbox. It supports container image-based creation (`image`) and Fast Sandbox template-based creation (`templateId`), and per-sandbox specs such as volumes, egress policy (`networkPolicy`), and idle policy are declared together.
-* **Exec** : Executes code inside the sandbox. It is handled by execd injected into the sandbox pod.
+* **Exec** : Executes code inside the sandbox. It is handled by `execd` injected into the sandbox pod, and requests reach execd through the endpoint the Server issues, either directly or via the Ingress Gateway.
 * **Timeout / Renew** : Every sandbox has a lifetime (`timeout`) at creation time, and it can be extended through the renew API or access-based automatic renewal (OSEP-0009). The server configuration `max_sandbox_timeout_seconds` can enforce an upper bound on the timeout in creation requests.
 * **Pause / Resume** : Transitions a sandbox into an idle state to release compute resources, and later resumes with the same `sandboxId`. As shown in [Text 2], the implementation and preservation scope differ per execution path.
 

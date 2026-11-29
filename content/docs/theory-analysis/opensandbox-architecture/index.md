@@ -46,7 +46,7 @@ Server의 인증과 Sandbox 접근 라우팅에는 다음의 전용 HTTP Header�
 Server가 제공하는 Lifecycle API는 실행 경로와 무관하게 동일한 Endpoint를 제공하며, 실행 경로에 따라서 내부 구현만 달라진다.
 
 * **Create** : Sandbox를 생성한다. Container Image 기반 생성(`image`)과 Fast Sandbox Template 기반 생성(`templateId`)을 지원하며, Volume, Egress Policy(`networkPolicy`), Idle Policy 같은 Sandbox 단위 Spec을 함께 선언한다.
-* **Exec** : Sandbox 내부에서 Code를 실행한다. Sandbox Pod에 주입된 execd가 처리한다.
+* **Exec** : Sandbox 내부에서 Code를 실행한다. Sandbox Pod에 주입된 `execd`가 처리하며, 요청은 Server가 발급한 Endpoint를 통해서 직접 또는 Ingress Gateway를 경유하여 execd에 전달된다.
 * **Timeout / Renew** : 모든 Sandbox는 생성 시점에 수명(`timeout`)을 가지며, Renew API 또는 접근 기반 자동 갱신(OSEP-0009)을 통해서 연장할 수 있다. Server 설정의 `max_sandbox_timeout_seconds`를 통해서 생성 요청의 timeout 상한을 강제할 수 있다.
 * **Pause / Resume** : Sandbox를 유휴 상태로 전환하여 Compute Resource를 반납하고, 이후 동일한 `sandboxId`로 재개한다. [Text 2]와 같이 실행 경로별로 구현과 보존 범위가 다르다.
 
