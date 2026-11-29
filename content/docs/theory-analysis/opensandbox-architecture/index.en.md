@@ -22,7 +22,7 @@ Analyzes the architecture of OpenSandbox. OpenSandbox is a sandbox platform for 
 
 The key characteristic of the OpenSandbox architecture is that it **keeps the lifecycle API as a fixed point and adds execution models underneath as layers**. The API used by clients stays the same, and how a sandbox is actually executed is determined by three orthogonal axes in the server configuration: the runtime (`runtime.type`), the workload provider (`workload_provider`), and the secure runtime (`secure_runtime`). New features are added through the **OSEP** (OpenSandbox Enhancement Proposal) process, similar to Kubernetes KEPs, and in fact the agent-sandbox workload provider and the Fast Sandbox execution path were added over successive versions.
 
-## 2. Namespace Trust Boundary
+### 1.1. Namespace Trust Boundary
 
 OpenSandbox is designed on the premise of separating namespaces by the nature of the components.
 
@@ -31,7 +31,7 @@ OpenSandbox is designed on the premise of separating namespaces by the nature of
 
 Since untrusted user code runs directly in sandbox pods, the core reason for this separation is to avoid placing control plane secrets and sandbox workloads in the same namespace. Because the sandbox workload namespace is an execution space for untrusted code, it is also the place to apply Kubernetes-level guardrails such as resource limits via LimitRange/ResourceQuota and baseline blocking via NetworkPolicy.
 
-## 3. Server
+### 1.2. Server
 
 The Server provides the sandbox lifecycle REST API and is the single entry point that every sandbox creation and management request passes through. Its configuration is injected as a TOML-format ConfigMap, and most of OpenSandbox's behavior — the runtime type, the workload provider, and the ingress/egress modes — is determined by the Server's config.toml. Multi-replica HA is not supported, so it runs as a single replica; while the Server restarts, the lifecycle API is unavailable, but already-running sandboxes are unaffected because the Controller manages them.
 
@@ -41,9 +41,33 @@ Authentication and sandbox access routing use the following dedicated HTTP heade
 * `OpenSandbox-Ingress-To` : Route information for the Ingress Gateway to find the target sandbox and port to forward a request to. The Server returns the required headers together when issuing a sandbox endpoint, and the client passes them along with every request.
 * `OpenSandbox-Secure-Access` : A per-sandbox access token issued when Secure Access is enabled. The Gateway rejects requests with a missing or mismatched token.
 
+#### 1.2.1. Lifecycle API
+
+The lifecycle API provided by the server exposes the same endpoints regardless of the execution path, and only the internal implementation differs depending on the execution path.
+
+* **Create** : Creates a sandbox. It supports container image-based creation (`image`) and Fast Sandbox template-based creation (`templateId`), and per-sandbox specs such as volumes, egress policy (`networkPolicy`), and idle policy are declared together.
+* **Exec** : Executes code inside the sandbox. It is handled by execd injected into the sandbox pod.
+* **Timeout / Renew** : Every sandbox has a lifetime (`timeout`) at creation time, and it can be extended through the renew API or access-based automatic renewal (OSEP-0009). The server configuration `max_sandbox_timeout_seconds` can enforce an upper bound on the timeout in creation requests.
+* **Pause / Resume** : Transitions a sandbox into an idle state to release compute resources, and later resumes with the same `sandboxId`. As shown in [Text 2], the implementation and preservation scope differ per execution path.
+
+```text {caption="[Text 2] Pause/Resume semantics per execution path"}
+BatchSandbox  : Commits the rootfs as an OCI image, pushes it to a registry, then removes the pod
+                (filesystem preserved, processes restarted)
+agent-sandbox : Removes only the pod by patching operatingMode on the Sandbox custom resource
+                (only PVC data preserved)
+Fast Sandbox  : Stores a microVM memory checkpoint on the node locally
+                (memory/processes preserved, automatic idle-pause/wake supported)
+```
+
+[Text 2] shows how the same pause/resume API is implemented differently per execution path. Even with an identical API, the preserved scope differs — filesystem, PVC data, or memory — so clients must be aware of the semantic differences of the execution path the server uses.
+
+Per-language SDKs, including Python, are client wrappers around this REST API, and every SDK request is forwarded to the Server's REST API.
+
+#### 1.2.2. Tenant
+
 The `[tenants]` configuration enables a multi-tenant setup that issues a separate API key per tenant. In a **single-tenant** setup, the entire Server shares one API key, so every caller creates sandboxes in the same space. In a **multi-tenant** setup, the namespace and ownership of created sandboxes are separated by the key in use, allowing multiple teams or services to share one Server in isolation.
 
-## 4. Sandbox Execution Paths
+### 1.3. Sandbox
 
 {{< figure caption="[Figure 2] OpenSandbox Sandbox Execution Paths" src="images/opensandbox-execution-paths.png" width="1000px" >}}
 
@@ -79,27 +103,7 @@ The differences between the three paths are summarized as follows.
 | Egress restriction | Supported | Not supported | Separate profile |
 | Special requirements | - | agent-sandbox controller installed | KVM nodes, artifact store |
 
-## 5. Lifecycle API
-
-The lifecycle API provided by the server exposes the same endpoints regardless of the execution path, and only the internal implementation differs depending on the execution path.
-
-* **Create** : Creates a sandbox. It supports container image-based creation (`image`) and Fast Sandbox template-based creation (`templateId`), and per-sandbox specs such as volumes, egress policy (`networkPolicy`), and idle policy are declared together.
-* **Exec** : Executes code inside the sandbox. It is handled by execd injected into the sandbox pod.
-* **Timeout / Renew** : Every sandbox has a lifetime (`timeout`) at creation time, and it can be extended through the renew API or access-based automatic renewal (OSEP-0009). The server configuration `max_sandbox_timeout_seconds` can enforce an upper bound on the timeout in creation requests.
-* **Pause / Resume** : Transitions a sandbox into an idle state to release compute resources, and later resumes with the same `sandboxId`. As shown in [Text 2], the implementation and preservation scope differ per execution path.
-
-```text {caption="[Text 2] Pause/Resume semantics per execution path"}
-BatchSandbox  : Commits the rootfs as an OCI image, pushes it to a registry, then removes the pod
-                (filesystem preserved, processes restarted)
-agent-sandbox : Removes only the pod by patching operatingMode on the Sandbox custom resource
-                (only PVC data preserved)
-Fast Sandbox  : Stores a microVM memory checkpoint on the node locally
-                (memory/processes preserved, automatic idle-pause/wake supported)
-```
-
-[Text 2] shows how the same pause/resume API is implemented differently per execution path. Even with an identical API, the preserved scope differs — filesystem, PVC data, or memory — so clients must be aware of the semantic differences of the execution path the server uses.
-
-## 6. Ingress Path
+### 1.4. Ingress Path
 
 {{< figure caption="[Figure 3] OpenSandbox Ingress Gateway Request Path" src="images/opensandbox-ingress.png" width="900px" >}}
 
@@ -112,7 +116,7 @@ In gateway mode, route information tampering can be prevented through **OSEP-001
 
 Because the gateway is positioned as the single entry point for sandbox traffic, it also performs roles beyond ingress relay. In Fast Sandbox's idle-pause/wake-on-access (OSEP-0024), the gateway is both the activity source that records each sandbox's last activity time and the wake actor that parks requests headed to a paused sandbox until restoration completes.
 
-## 7. Egress Boundary
+### 1.5. Egress Boundary
 
 {{< figure caption="[Figure 4] OpenSandbox Egress Enforcement Chain" src="images/opensandbox-egress.png" width="900px" >}}
 
@@ -128,7 +132,7 @@ What is notable about egress enforcement is the **bootstrap order designed with 
 
 The detailed spec of per-sandbox `networkPolicy`, along with volumes and snapshots, is analyzed in the [OpenSandbox BatchSandbox](../opensandbox-batch-sandbox/) article.
 
-## 8. Node Agent
+### 1.6. Node Agent
 
 ```text {caption="[Text 3] Node Agent Record Storage Layout"}
 <cluster>/<namespace>/<sandbox_id>/<pod_uid>/<container>[.<generation>].log
@@ -140,7 +144,7 @@ The top of the path is `sandbox_id` rather than the pod because a sandbox and a 
 
 The query side is also keyed by `sandboxId`. Pod names are not exposed to tenants using the API, so audit queries arrive with a sandboxId, and storing records per pod would require tracing back the sandbox-to-pod mapping at query time — a mapping that no longer exists in Kubernetes after the pods are gone. Storing per sandboxId is a design that finishes this stitching at ingestion time instead.
 
-## 9. References
+## 2. References
 
 * OpenSandbox GitHub: [https://github.com/opensandbox-group/OpenSandbox](https://github.com/opensandbox-group/OpenSandbox)
 * OpenSandbox Server Configuration: [https://github.com/opensandbox-group/OpenSandbox/blob/main/server/configuration.md](https://github.com/opensandbox-group/OpenSandbox/blob/main/server/configuration.md)

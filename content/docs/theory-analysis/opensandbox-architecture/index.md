@@ -22,7 +22,7 @@ OpenSandbox의 Architecture를 분석한다. OpenSandbox는 AI Agent가 생성�
 
 OpenSandbox Architecture의 핵심은 **Lifecycle API를 고정점으로 두고 그 아래의 실행 모델을 Layer로 추가**해온 구조라는 점이다. Client가 이용하는 API는 동일하게 유지되고, Sandbox가 실제로 어떻게 실행되는지는 Server 설정의 Runtime(`runtime.type`), Workload Provider(`workload_provider`), Secure Runtime(`secure_runtime`)이라는 서로 직교하는 세 가지 축으로 결정된다. 신규 기능은 Kubernetes의 KEP와 유사한 **OSEP**(OpenSandbox Enhancement Proposal) 프로세스를 통해서 추가되며, 실제로 agent-sandbox Workload Provider와 Fast Sandbox 실행 경로가 Version을 거치며 추가되었다.
 
-## 2. Namespace 신뢰 경계
+### 1.1. Namespace 신뢰 경계
 
 OpenSandbox는 Component의 성격에 따라서 Namespace를 분리하는 것을 전제로 설계되어 있다.
 
@@ -31,7 +31,7 @@ OpenSandbox는 Component의 성격에 따라서 Namespace를 분리하는 것을
 
 Sandbox Pod에서는 신뢰할 수 없는 사용자 Code가 직접 실행되기 때문에, Control Plane의 Secret과 Sandbox Workload를 같은 Namespace에 두지 않는 것이 이러한 분리의 핵심 이유이다. Sandbox Workload Namespace는 신뢰할 수 없는 Code의 실행 공간이라는 특성상, LimitRange/ResourceQuota를 통한 Resource 제한이나 NetworkPolicy를 통한 하한선 차단 같은 Kubernetes Level의 가드레일을 적용하는 지점으로도 활용된다.
 
-## 3. Server
+### 1.2. Server
 
 Server는 Sandbox Lifecycle REST API를 제공하며, 모든 Sandbox 생성과 관리 요청이 거치는 단일 진입점이다. 설정은 TOML 형식의 ConfigMap으로 주입되며, Runtime 종류, Workload Provider, Ingress/Egress Mode 같은 OpenSandbox의 동작 방식 대부분이 Server의 config.toml로 결정된다. 다수의 Replica를 통한 HA 구성은 지원하지 않기 때문에 단일 Replica로 동작하며, Server가 재시작되는 동안 Lifecycle API는 중단되지만 이미 실행 중인 Sandbox는 Controller가 관리하기 때문에 영향을 받지 않는다.
 
@@ -41,9 +41,33 @@ Server의 인증과 Sandbox 접근 라우팅에는 다음의 전용 HTTP Header�
 * `OpenSandbox-Ingress-To` : Ingress Gateway가 요청을 전달할 대상 Sandbox와 Port를 찾기 위한 Route 정보이다. Server가 Sandbox Endpoint를 발급할 때 필요한 Header를 함께 반환하며, Client는 반환된 Header를 요청마다 그대로 전달한다.
 * `OpenSandbox-Secure-Access` : Secure Access가 활성화된 경우 Sandbox별로 발급되는 접근 Token이다. Gateway는 Token이 없거나 일치하지 않는 요청을 거부한다.
 
+#### 1.2.1. Lifecycle API
+
+Server가 제공하는 Lifecycle API는 실행 경로와 무관하게 동일한 Endpoint를 제공하며, 실행 경로에 따라서 내부 구현만 달라진다.
+
+* **Create** : Sandbox를 생성한다. Container Image 기반 생성(`image`)과 Fast Sandbox Template 기반 생성(`templateId`)을 지원하며, Volume, Egress Policy(`networkPolicy`), Idle Policy 같은 Sandbox 단위 Spec을 함께 선언한다.
+* **Exec** : Sandbox 내부에서 Code를 실행한다. Sandbox Pod에 주입된 execd가 처리한다.
+* **Timeout / Renew** : 모든 Sandbox는 생성 시점에 수명(`timeout`)을 가지며, Renew API 또는 접근 기반 자동 갱신(OSEP-0009)을 통해서 연장할 수 있다. Server 설정의 `max_sandbox_timeout_seconds`를 통해서 생성 요청의 timeout 상한을 강제할 수 있다.
+* **Pause / Resume** : Sandbox를 유휴 상태로 전환하여 Compute Resource를 반납하고, 이후 동일한 `sandboxId`로 재개한다. [Text 2]와 같이 실행 경로별로 구현과 보존 범위가 다르다.
+
+```text {caption="[Text 2] 실행 경로별 Pause/Resume 의미"}
+BatchSandbox  : Rootfs를 OCI Image로 Commit하여 Registry에 Push 후 Pod 제거
+                (Filesystem 보존, Process 재시작)
+agent-sandbox : Sandbox Custom Resource의 operatingMode patch로 Pod만 제거
+                (PVC 데이터만 보존)
+Fast Sandbox  : MicroVM Memory Checkpoint를 Node Local에 저장
+                (Memory/Process까지 보존, 자동 Idle-Pause/Wake 지원)
+```
+
+[Text 2]는 동일한 Pause/Resume API가 실행 경로에 따라서 어떻게 다르게 구현되는지를 나타내고 있다. 동일한 API라도 보존되는 범위가 Filesystem, PVC 데이터, Memory로 각각 다르기 때문에, Client는 Server가 이용하는 실행 경로의 의미 차이를 인지하고 이용해야 한다.
+
+Python을 포함한 언어별 SDK는 이 REST API를 감싸는 Client Wrapper이며, SDK의 모든 요청은 Server의 REST API로 전달된다.
+
+#### 1.2.2. Tenant
+
 `[tenants]` 설정을 이용하면 Tenant마다 분리된 API Key를 발급하는 Multi-Tenant 구성이 가능하다. **Single-Tenant** 구성에서는 Server 전체가 하나의 API Key를 공유하기 때문에 모든 호출자가 동일한 공간에 Sandbox를 생성한다. 반면 **Multi-Tenant** 구성에서는 이용하는 Key에 따라서 Sandbox가 생성되는 Namespace와 소유자가 분리되기 때문에, 하나의 Server를 다수의 팀이나 서비스가 격리된 채 공유할 수 있다.
 
-## 4. Sandbox 실행 경로
+### 1.3. Sandbox
 
 {{< figure caption="[Figure 2] OpenSandbox Sandbox 실행 경로" src="images/opensandbox-execution-paths.png" width="1000px" >}}
 
@@ -79,27 +103,7 @@ fastpath_endpoint = "fast-sandbox-fastpath.opensandbox-system.svc:9090"  # Fast 
 | Egress 제약 | 지원 | 미지원 | 별도 Profile |
 | 특수 요구사항 | - | agent-sandbox Controller 설치 | KVM Node, Artifact Store |
 
-## 5. Lifecycle API
-
-Server가 제공하는 Lifecycle API는 실행 경로와 무관하게 동일한 Endpoint를 제공하며, 실행 경로에 따라서 내부 구현만 달라진다.
-
-* **Create** : Sandbox를 생성한다. Container Image 기반 생성(`image`)과 Fast Sandbox Template 기반 생성(`templateId`)을 지원하며, Volume, Egress Policy(`networkPolicy`), Idle Policy 같은 Sandbox 단위 Spec을 함께 선언한다.
-* **Exec** : Sandbox 내부에서 Code를 실행한다. Sandbox Pod에 주입된 execd가 처리한다.
-* **Timeout / Renew** : 모든 Sandbox는 생성 시점에 수명(`timeout`)을 가지며, Renew API 또는 접근 기반 자동 갱신(OSEP-0009)을 통해서 연장할 수 있다. Server 설정의 `max_sandbox_timeout_seconds`를 통해서 생성 요청의 timeout 상한을 강제할 수 있다.
-* **Pause / Resume** : Sandbox를 유휴 상태로 전환하여 Compute Resource를 반납하고, 이후 동일한 `sandboxId`로 재개한다. [Text 2]와 같이 실행 경로별로 구현과 보존 범위가 다르다.
-
-```text {caption="[Text 2] 실행 경로별 Pause/Resume 의미"}
-BatchSandbox  : Rootfs를 OCI Image로 Commit하여 Registry에 Push 후 Pod 제거
-                (Filesystem 보존, Process 재시작)
-agent-sandbox : Sandbox Custom Resource의 operatingMode patch로 Pod만 제거
-                (PVC 데이터만 보존)
-Fast Sandbox  : MicroVM Memory Checkpoint를 Node Local에 저장
-                (Memory/Process까지 보존, 자동 Idle-Pause/Wake 지원)
-```
-
-[Text 2]는 동일한 Pause/Resume API가 실행 경로에 따라서 어떻게 다르게 구현되는지를 나타내고 있다. 동일한 API라도 보존되는 범위가 Filesystem, PVC 데이터, Memory로 각각 다르기 때문에, Client는 Server가 이용하는 실행 경로의 의미 차이를 인지하고 이용해야 한다.
-
-## 6. Ingress 경로
+### 1.4. Ingress 경로
 
 {{< figure caption="[Figure 3] OpenSandbox Ingress Gateway 요청 경로" src="images/opensandbox-ingress.png" width="900px" >}}
 
@@ -112,7 +116,7 @@ Gateway Mode에서는 **OSEP-0011 Secure Access**를 통해서 Route 정보의 �
 
 Gateway는 Sandbox Traffic의 유일한 관문이라는 위치 특성 때문에 Ingress 중계 외의 역할도 수행한다. Fast Sandbox의 Idle-Pause/Wake-on-Access(OSEP-0024)에서 Sandbox별 마지막 활동 시각을 기록하는 Activity Source와, Pause된 Sandbox로 향하는 요청을 복원이 완료될 때까지 Parking하는 Wake 주체가 모두 Gateway이다.
 
-## 7. Egress 경계
+### 1.5. Egress 경계
 
 {{< figure caption="[Figure 4] OpenSandbox Egress 집행 체인" src="images/opensandbox-egress.png" width="900px" >}}
 
@@ -128,7 +132,7 @@ Egress 집행에서 주목할 부분은 **신뢰할 수 없는 Code를 전제로
 
 Sandbox별 `networkPolicy`의 상세 Spec과 Volume, Snapshot을 포함한 BatchSandbox의 상세 동작은 [OpenSandbox BatchSandbox](../opensandbox-batch-sandbox/) 글에서 이어서 분석한다.
 
-## 8. Node Agent
+### 1.6. Node Agent
 
 ```text {caption="[Text 3] Node Agent의 기록 저장 구조"}
 <cluster>/<namespace>/<sandbox_id>/<pod_uid>/<container>[.<generation>].log
@@ -140,7 +144,7 @@ Sandbox별 `networkPolicy`의 상세 Spec과 Volume, Snapshot을 포함한 Batch
 
 조회 관점에서도 기준은 `sandboxId`이다. API를 이용하는 Tenant에게 Pod 이름은 노출되지 않기 때문에 감사 질의는 sandboxId로 들어오며, Pod 기준으로 적재하면 조회 시점에 Sandbox와 Pod의 매핑을 역추적해야 하지만 그 매핑은 Pod 종료 후 Kubernetes에 남지 않는다. sandboxId 기준 적재는 이 조각 맞추기를 적재 시점에 미리 끝내두는 설계이다.
 
-## 9. 참조
+## 2. 참조
 
 * OpenSandbox GitHub: [https://github.com/opensandbox-group/OpenSandbox](https://github.com/opensandbox-group/OpenSandbox)
 * OpenSandbox Server Configuration: [https://github.com/opensandbox-group/OpenSandbox/blob/main/server/configuration.md](https://github.com/opensandbox-group/OpenSandbox/blob/main/server/configuration.md)
