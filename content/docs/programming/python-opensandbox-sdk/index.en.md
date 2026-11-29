@@ -80,9 +80,65 @@ sandbox = await Sandbox.create(
 
 [Code 3] shows declaring **Renew-on-Access**. Instead of calling `renew()` explicitly on every request, declaring a renewal policy at creation time automatically extends the expiration on every access observed by the gateway/proxy. This works only if the platform operator has enabled `[renew_intent]` in the OpenSandbox Server configuration (config.toml).
 
-## 2. Command Execution and File Transfer
+## 2. Using Sandbox Pools
 
-```python {caption="[Code 4] Command Execution and File Transfer"}
+Sandbox creation takes seconds due to pod scheduling and image pulls. A pool removes this creation latency from the request path by preparing sandboxes in advance, and it can be used in two ways: the **SDK Pool**, which the SDK implements itself at the client level, and the **Controller Pool**, where the OpenSandbox Controller maintains pre-warmed pods.
+
+### 2.1. Using the SDK Pool
+
+```python {caption="[Code 4] Using the SDK Pool"}
+from opensandbox.pool import (
+    AsyncSandboxPool,
+    InMemoryAsyncPoolStateStore,
+    PoolCreationSpec,
+)
+
+# Runs once per warmed-up sandbox before it enters the idle pool
+async def prepare(sandbox):
+    await sandbox.commands.run("pip install requests pandas")
+
+pool = AsyncSandboxPool(
+    pool_name="agent-pool",
+    max_idle=5,                                 # Number of pre-created idle sandboxes
+    state_store=InMemoryAsyncPoolStateStore(),  # Swap for the Redis store to share across clients
+    connection_config=config,
+    creation_spec=PoolCreationSpec(image="python:3.11"),
+    warmup_sandbox_preparer=prepare,
+)
+await pool.start()   # Warm up idle sandboxes in the background
+
+# Take a pre-created sandbox — no cold start on the request path
+sandbox = await pool.acquire(sandbox_timeout=timedelta(minutes=30))
+```
+
+[Code 4] shows taking a pre-created sandbox from the SDK pool. The SDK pool pre-creates `max_idle` sandboxes and returns one immediately on `acquire()`. Since ownership of an acquired sandbox transfers to the caller, from then on it is used exactly like an ordinary sandbox, including `destroy()` and `close()`.
+
+Whatever is taken out is automatically replenished by a background reconcile process the SDK runs internally, keeping the idle count at the `max_idle` level, and idle sandboxes nearing their TTL are also reclaimed and replaced with new ones. When no idle sandbox is available, the default policy falls back to creating one on the spot. During the warmup stage, the `warmup_sandbox_preparer` hook can perform preparation work such as package installation in advance.
+
+`state_store` is the store that holds the pool's state: the list of idle sandboxes (`sandboxId` and expiration time), counters such as the idle count, and the primary lock that elects the replenishment owner. All state is keyed by `pool_name`. The bundled `InMemoryAsyncPoolStateStore` keeps the state in process memory, so it is for a single process only, and the idle list is lost when the process restarts. The existing idle sandboxes are not removed immediately in that case — they remain on the server holding resources, unused, until each one's lifetime (`idle_timeout`, 24 hours by default) expires.
+
+The Redis-backed `AsyncRedisPoolStateStore`, on the other hand, keeps the state outside the process. Processes looking at the same Redis share the same pool state just by specifying the same `pool_name`, so a restarted process takes over the idle list as-is, and multiple clients can share one pool. Even then, only the one client holding the primary lock performs warmup and replenishment, so no duplicate creation occurs.
+
+The SDK pool is not a feature provided by OpenSandbox — it is implemented at the SDK level on top of the ordinary create/connect APIs. The server and the controller are therefore unaware of the pool's existence, and the client itself is the pool's managing entity.
+
+### 2.2. Using the Controller Pool
+
+```python {caption="[Code 5] Using the Controller Pool"}
+# Allocate a pre-warmed pod from the controller-managed pool instead of creating a new pod.
+# Sandbox specs (image, entrypoint, resource) are decided by the pool's pod template
+sandbox = await Sandbox.create(
+    connection_config=config,
+    extensions={"poolRef": "prewarmed-python"},
+)
+```
+
+[Code 5] shows allocating a sandbox from the controller-managed pool. Once the platform operator creates a Pool custom resource declaring the pre-warmed pods' template and capacity, specifying the pool name in the creation request's `extensions.poolRef` makes the controller allocate a pre-warmed pod from the pool instead of creating a new pod. Since the pod is already running, sandbox specs such as `image`, `entrypoint`, and `resource` are decided by the pool's template and are omitted from the request. When the pool's capacity is exhausted, allocation waits until capacity becomes available.
+
+Compared to the SDK pool, this structure moves the warm-keeping and replenishment responsibility from the client to the controller. The client needs no extra infrastructure such as a state store and can use the pool with just a creation request, and multiple clients naturally share one pool. In exchange, sandbox specs cannot vary per request, and creating the pool and managing its capacity become the platform operator's job.
+
+## 3. Command Execution and File Transfer
+
+```python {caption="[Code 6] Command Execution and File Transfer"}
 from opensandbox.models.filesystem import WriteEntry
 
 # Upload files
@@ -97,9 +153,9 @@ execution = await sandbox.commands.run("cd /workspace && python main.py")
 content = await sandbox.files.read_file("/workspace/result.json")
 ```
 
-[Code 4] shows uploading a file, executing it through the shell, and downloading the resulting file. Command execution and file transfer are handled by `execd` injected into the sandbox pod as init, and are used in the SDK through the `commands` (shell) and `files` sub-objects of the `Sandbox` object.
+[Code 6] shows uploading a file, executing it through the shell, and downloading the resulting file. Command execution and file transfer are handled by `execd` injected into the sandbox pod as init, and are used in the SDK through the `commands` (shell) and `files` sub-objects of the `Sandbox` object.
 
-```python {caption="[Code 5] Streaming and Background Execution of Long-Running Commands"}
+```python {caption="[Code 7] Streaming and Background Execution of Long-Running Commands"}
 from opensandbox.models.execd import RunCommandOpts, ExecutionHandlers
 
 async def on_stdout(msg):
@@ -129,17 +185,17 @@ logs = await sandbox.commands.get_background_command_logs(background.id)
 print(logs.content, logs.cursor)  # e.g. warming up... 42
 ```
 
-[Code 5] shows receiving the output of a long-running command in real time, and detaching a command into the background to return immediately. Since stdout/stderr can be streamed through async callbacks registered in `handlers`, this fits relaying an AI agent's work logs to users in real time. Through `opts`, a per-command `timeout` can be set along with the working directory and per-command environment variables, and this `timeout` applies only to that command, independently of the sandbox's lifetime (TTL).
+[Code 7] shows receiving the output of a long-running command in real time, and detaching a command into the background to return immediately. Since stdout/stderr can be streamed through async callbacks registered in `handlers`, this fits relaying an AI agent's work logs to users in real time. Through `opts`, a per-command `timeout` can be set along with the working directory and per-command environment variables, and this `timeout` applies only to that command, independently of the sandbox's lifetime (TTL).
 
 With `background=True`, the call returns immediately with just an execution handle without waiting for the command to finish, and the command keeps running inside the sandbox. Output is not collected at return time; instead, it can be queried afterwards with cursor-based reads by calling `commands.get_background_command_logs()` with the handle's `id`. Since the command runs inside the sandbox, it keeps running even if the client closes its session with `close()`, but it terminates together with the sandbox when the TTL expires.
 
-## 3. Using Volumes
+## 4. Using Volumes
 
 OpenSandbox provides a volume feature built on Kubernetes PVCs (PersistentVolumeClaims). It can be used in two modes: **persistent PVCs**, which preserve state beyond the sandbox's lifetime, and **ephemeral PVCs**, per-run temporary space cleaned up along with the sandbox.
 
-### 3.1. Using Persistent PVCs
+### 4.1. Using Persistent PVCs
 
-```python {caption="[Code 6] Volume-Based State Preservation"}
+```python {caption="[Code 8] Volume-Based State Preservation"}
 from opensandbox.models.sandboxes import Volume, PVC
 
 def workspace_volume(user_id: str) -> Volume:
@@ -171,15 +227,15 @@ sandbox = await Sandbox.create(
 )
 ```
 
-[Code 6] shows declaring a PVC with a fixed `claimName` derived from the session, terminating only the sandbox when going idle, and recreating it in the next session. For workloads with long idle periods, such as AI agent sessions, keeping a sandbox alive for the entire session wastes compute for the idle time. With a **persistent PVC**, you can terminate the sandbox when it goes idle while leaving the state in the PVC, releasing compute, and restore the state by recreating the sandbox when it is needed again.
+[Code 8] shows declaring a PVC with a fixed `claimName` derived from the session, terminating only the sandbox when going idle, and recreating it in the next session. For workloads with long idle periods, such as AI agent sessions, keeping a sandbox alive for the entire session wastes compute for the idle time. With a **persistent PVC**, you can terminate the sandbox when it goes idle while leaving the state in the PVC, releasing compute, and restore the state by recreating the sandbox when it is needed again.
 
 The server provisions the PVC automatically in the first session, and recreating a sandbox with the same `claimName` in later sessions mounts the existing PVC, so the prior state is restored at `/workspace`. In other words, releasing compute and restoring state are achieved with just termination and recreation, without any dedicated resume API.
 
 Two things deserve attention when using volumes. First, **state outside the mount path is not preserved.** Packages installed into system paths by `pip install` disappear on recreation, so in-sandbox work should be designed to keep venvs and artifacts under the PVC path (`/workspace`). Second, **the `sandboxId` changes on recreation.** The mapping between sessions and sandboxes must be managed by the caller (platform backend) keyed by `user_id ↔ claimName`. If preservation with a stable `sandboxId` is required, snapshot-based pause/resume is needed, which presumes a container image registry setup.
 
-### 3.2. Using Ephemeral PVCs
+### 4.2. Using Ephemeral PVCs
 
-```python {caption="[Code 7] Ephemeral Scratch Space"}
+```python {caption="[Code 9] Ephemeral Scratch Space"}
 Volume(
     pvc=PVC(
         claimName=f"scratch-{run_id}",     # Unique per run (duplicate → 409)
@@ -191,38 +247,13 @@ Volume(
 )
 ```
 
-[Code 7] shows declaring one-off scratch space as an **ephemeral PVC**. A sandbox's default writable space is the container layer, which has no capacity guarantee, and writing large amounts of data there pressures the node's disk and can cause evictions. So for work that produces large intermediate artifacts that do not need preservation — processing large datasets, builds — it is safer to declare an ephemeral PVC and get an independent volume with a guaranteed size per run. Here, ephemeral refers to the PVC's lifetime, not the storage medium — it does not use Kubernetes node-local ephemeral storage (emptyDir), but is a regular PVC that is deleted along with the sandbox's termination.
+[Code 9] shows declaring one-off scratch space as an **ephemeral PVC**. A sandbox's default writable space is the container layer, which has no capacity guarantee, and writing large amounts of data there pressures the node's disk and can cause evictions. So for work that produces large intermediate artifacts that do not need preservation — processing large datasets, builds — it is safer to declare an ephemeral PVC and get an independent volume with a guaranteed size per run. Here, ephemeral refers to the PVC's lifetime, not the storage medium — it does not use Kubernetes node-local ephemeral storage (emptyDir), but is a regular PVC that is deleted along with the sandbox's termination.
 
 When the sandbox terminates, the server cleans up the ephemeral PVC as well, so no separate cleanup is needed. An ephemeral PVC is exclusively owned by the sandbox that created it, so generate a unique `claimName` per run; another sandbox attempting to mount the same name is rejected with `409 CONFLICT`.
 
-## 4. Egress Restriction
-
-```python {caption="[Code 8] Egress Allowlist"}
-from opensandbox.models.sandboxes import NetworkPolicy, NetworkRule
-
-sandbox = await Sandbox.create(
-    "python:3.11",
-    connection_config=config,
-    network_policy=NetworkPolicy(
-        default_action="deny",
-        egress=[
-            # Allow only package installation paths
-            NetworkRule(action="allow", target="pypi.org"),
-            NetworkRule(action="allow", target="*.pythonhosted.org"),
-            # Internal DB by IP/CIDR + port (requires dns+nft mode)
-            NetworkRule(action="allow", target="10.0.20.0/24", ports=[5432]),
-        ],
-    ),
-)
-```
-
-[Code 8] shows an allowlist declaration permitting only package installation paths and an internal database. Since code running in a sandbox cannot be trusted — such as exfiltration code produced by prompt injection — declare the baseline pattern at creation time: **deny all egress by default (default-deny) and allow only the required destinations through an allowlist**.
-
-Rules are divided by the `target` value into **domain-based** (FQDNs, wildcard domains) and **IP-based** (IPs, CIDRs) rules, and since the two kinds are enforced by different components in different ways, their constraints differ as well. Domain rules are evaluated by the egress sidecar's DNS proxy at domain lookup time, where no port dimension exists, so combining them with `ports` is rejected with a validation error. IP/CIDR rules, on the other hand, are enforced by nftables at the packet level, so `ports` can restrict TCP destination ports — but they are actually applied only with the `[egress] mode = "dns+nft"` setting, which activates nftables alongside the DNS proxy. Beware that with the default `[egress] mode = "dns"` setting, IP/CIDR rules are not rejected but silently ignored.
-
 ## 5. Endpoint Access
 
-```python {caption="[Code 9] Accessing an In-Sandbox HTTP Server Endpoint"}
+```python {caption="[Code 10] Accessing an In-Sandbox HTTP Server Endpoint"}
 import time
 
 # Start an HTTP server listening on port 8000 inside the sandbox (background)
@@ -244,13 +275,38 @@ signed = await sandbox.get_signed_endpoint(8000, expires=int(time.time()) + 600)
 print(signed.endpoint, signed.headers)
 ```
 
-[Code 9] shows starting an HTTP server inside the sandbox and obtaining an externally reachable endpoint. When serving an HTTP server inside the sandbox, such as Jupyter or a preview server, `get_endpoint()` returns the access address for the port. Depending on the server's ingress configuration, the returned address either connects directly to the sandbox or goes through the ingress gateway, and `headers` carries the headers required to access the endpoint. Typically it contains the `OpenSandbox-Ingress-To` header — route information for the ingress gateway to find the target sandbox and port to forward the request to — and it must be sent with every request. It is empty in configurations that do not need it.
+[Code 10] shows starting an HTTP server inside the sandbox and obtaining an externally reachable endpoint. When serving an HTTP server inside the sandbox, such as Jupyter or a preview server, `get_endpoint()` returns the access address for the port. Depending on the server's ingress configuration, the returned address either connects directly to the sandbox or goes through the ingress gateway, and `headers` carries the headers required to access the endpoint. Typically it contains the `OpenSandbox-Ingress-To` header — route information for the ingress gateway to find the target sandbox and port to forward the request to — and it must be sent with every request. It is empty in configurations that do not need it.
 
 When Secure Access is enabled on the server, `get_signed_endpoint()` returns a signed endpoint valid only until the given time, which fits temporary URLs for sharing results externally. In this case, `headers` additionally carries the `OpenSandbox-Secure-Access` header, a per-sandbox access token, and the gateway rejects requests with a missing or mismatched token.
 
-## 6. Pause/Resume
+## 6. Egress Restriction
 
-```python {caption="[Code 10] Requesting Pause/Resume and Checking State"}
+```python {caption="[Code 11] Egress Allowlist"}
+from opensandbox.models.sandboxes import NetworkPolicy, NetworkRule
+
+sandbox = await Sandbox.create(
+    "python:3.11",
+    connection_config=config,
+    network_policy=NetworkPolicy(
+        default_action="deny",
+        egress=[
+            # Allow only package installation paths
+            NetworkRule(action="allow", target="pypi.org"),
+            NetworkRule(action="allow", target="*.pythonhosted.org"),
+            # Internal DB by IP/CIDR + port (requires dns+nft mode)
+            NetworkRule(action="allow", target="10.0.20.0/24", ports=[5432]),
+        ],
+    ),
+)
+```
+
+[Code 11] shows an allowlist declaration permitting only package installation paths and an internal database. Since code running in a sandbox cannot be trusted — such as exfiltration code produced by prompt injection — declare the baseline pattern at creation time: **deny all egress by default (default-deny) and allow only the required destinations through an allowlist**.
+
+Rules are divided by the `target` value into **domain-based** (FQDNs, wildcard domains) and **IP-based** (IPs, CIDRs) rules, and since the two kinds are enforced by different components in different ways, their constraints differ as well. Domain rules are evaluated by the egress sidecar's DNS proxy at domain lookup time, where no port dimension exists, so combining them with `ports` is rejected with a validation error. IP/CIDR rules, on the other hand, are enforced by nftables at the packet level, so `ports` can restrict TCP destination ports — but they are actually applied only with the `[egress] mode = "dns+nft"` setting, which activates nftables alongside the DNS proxy. Beware that with the default `[egress] mode = "dns"` setting, IP/CIDR rules are not rejected but silently ignored.
+
+## 7. Pause/Resume
+
+```python {caption="[Code 12] Requesting Pause/Resume and Checking State"}
 # Asynchronous request — does not become Paused immediately
 await sandbox.pause()
 
@@ -264,7 +320,7 @@ while True:
 sandbox = await Sandbox.resume(sandbox.id, connection_config=config)
 ```
 
-[Code 10] shows requesting a pause, checking the state transition, and then resuming. Pause transitions a sandbox into an idle state to release its compute resources, and resume brings the paused sandbox back with the same `sandboxId`. Since `pause()` is an asynchronous request, the sandbox does not become Paused immediately, and the transition must be checked through `get_info()`.
+[Code 12] shows requesting a pause, checking the state transition, and then resuming. Pause transitions a sandbox into an idle state to release its compute resources, and resume brings the paused sandbox back with the same `sandboxId`. Since `pause()` is an asynchronous request, the sandbox does not become Paused immediately, and the transition must be checked through `get_info()`.
 
 The SDK's `pause()` / `resume()` are provided as the same API, but the actual behavior and availability depend on how the server is configured to run sandboxes. How a sandbox runs is determined by server configuration — the workload provider (batchsandbox, agent-sandbox), the container runtime (runc, gVisor), and whether Fast Sandbox is used — and the client cannot tell the difference from the API call alone. Client code using `pause()` must therefore be aware of the semantic differences per server configuration. The behavior per server configuration is as follows.
 
@@ -274,62 +330,6 @@ The SDK's `pause()` / `resume()` are provided as the same API, but the actual be
 | batchsandbox | gVisor | Rejected with `HTTP 409` | gVisor isolation and snapshots are incompatible |
 | agent-sandbox | runc | Removes only the pod, preserving only PVC data | No registry required |
 | Fast Sandbox | Firecracker MicroVM | Preserves memory as well | Automatic pause/wake without explicit calls via `IdlePolicy` (Fast Sandbox only) |
-
-## 7. Using Sandbox Pools
-
-Sandbox creation takes seconds due to pod scheduling and image pulls. A pool removes this creation latency from the request path by preparing sandboxes in advance, and it can be used in two ways: the **SDK Pool**, which the SDK implements itself at the client level, and the **Controller Pool**, where the OpenSandbox Controller maintains pre-warmed pods.
-
-### 7.1. Using the SDK Pool
-
-```python {caption="[Code 11] Using the SDK Pool"}
-from opensandbox.pool import (
-    AsyncSandboxPool,
-    InMemoryAsyncPoolStateStore,
-    PoolCreationSpec,
-)
-
-# Runs once per warmed-up sandbox before it enters the idle pool
-async def prepare(sandbox):
-    await sandbox.commands.run("pip install requests pandas")
-
-pool = AsyncSandboxPool(
-    pool_name="agent-pool",
-    max_idle=5,                                 # Number of pre-created idle sandboxes
-    state_store=InMemoryAsyncPoolStateStore(),  # Swap for the Redis store to share across clients
-    connection_config=config,
-    creation_spec=PoolCreationSpec(image="python:3.11"),
-    warmup_sandbox_preparer=prepare,
-)
-await pool.start()   # Warm up idle sandboxes in the background
-
-# Take a pre-created sandbox — no cold start on the request path
-sandbox = await pool.acquire(sandbox_timeout=timedelta(minutes=30))
-```
-
-[Code 11] shows taking a pre-created sandbox from the SDK pool. The SDK pool pre-creates `max_idle` sandboxes and returns one immediately on `acquire()`. Since ownership of an acquired sandbox transfers to the caller, from then on it is used exactly like an ordinary sandbox, including `destroy()` and `close()`.
-
-Whatever is taken out is automatically replenished by a background reconcile process the SDK runs internally, keeping the idle count at the `max_idle` level, and idle sandboxes nearing their TTL are also reclaimed and replaced with new ones. When no idle sandbox is available, the default policy falls back to creating one on the spot. During the warmup stage, the `warmup_sandbox_preparer` hook can perform preparation work such as package installation in advance.
-
-`state_store` is the store that holds the pool's state: the list of idle sandboxes (`sandboxId` and expiration time), counters such as the idle count, and the primary lock that elects the replenishment owner. All state is keyed by `pool_name`. The bundled `InMemoryAsyncPoolStateStore` keeps the state in process memory, so it is for a single process only, and the idle list is lost when the process restarts. The existing idle sandboxes are not removed immediately in that case — they remain on the server holding resources, unused, until each one's lifetime (`idle_timeout`, 24 hours by default) expires.
-
-The Redis-backed `AsyncRedisPoolStateStore`, on the other hand, keeps the state outside the process. Processes looking at the same Redis share the same pool state just by specifying the same `pool_name`, so a restarted process takes over the idle list as-is, and multiple clients can share one pool. Even then, only the one client holding the primary lock performs warmup and replenishment, so no duplicate creation occurs.
-
-The SDK pool is not a feature provided by OpenSandbox — it is implemented at the SDK level on top of the ordinary create/connect APIs. The server and the controller are therefore unaware of the pool's existence, and the client itself is the pool's managing entity.
-
-### 7.2. Using the Controller Pool
-
-```python {caption="[Code 12] Using the Controller Pool"}
-# Allocate a pre-warmed pod from the controller-managed pool instead of creating a new pod.
-# Sandbox specs (image, entrypoint, resource) are decided by the pool's pod template
-sandbox = await Sandbox.create(
-    connection_config=config,
-    extensions={"poolRef": "prewarmed-python"},
-)
-```
-
-[Code 12] shows allocating a sandbox from the controller-managed pool. Once the platform operator creates a Pool custom resource declaring the pre-warmed pods' template and capacity, specifying the pool name in the creation request's `extensions.poolRef` makes the controller allocate a pre-warmed pod from the pool instead of creating a new pod. Since the pod is already running, sandbox specs such as `image`, `entrypoint`, and `resource` are decided by the pool's template and are omitted from the request. When the pool's capacity is exhausted, allocation waits until capacity becomes available.
-
-Compared to the SDK pool, this structure moves the warm-keeping and replenishment responsibility from the client to the controller. The client needs no extra infrastructure such as a state store and can use the pool with just a creation request, and multiple clients naturally share one pool. In exchange, sandbox specs cannot vary per request, and creating the pool and managing its capacity become the platform operator's job.
 
 ## 8. Sync API
 
@@ -354,7 +354,7 @@ finally:
 sandbox = SandboxSync.create(
     "python:3.11",
     connection_config=config,
-    volumes=[workspace_volume(user_id)],   # Same volume declaration as [Code 6]
+    volumes=[workspace_volume(user_id)],   # Same volume declaration as [Code 8]
 )
 try:
     sandbox.files.write_files([
@@ -367,7 +367,7 @@ finally:
 sandbox = SandboxSync.connect(sandbox_id, connection_config=config)
 ```
 
-[Code 13] shows the same basic lifecycle as [Code 1], and [Code 14] shows volume-based state preservation, both using the sync API. In scripts, Jupyter notebooks, or environments without an async runtime, use the sync API. The method surface is identical to the async API — use `SandboxSync` instead of `Sandbox` and `ConnectionConfigSync` instead of `ConnectionConfig`, and remove the `await`/`async` keywords. The volume declaration can be reused as-is from [Code 6].
+[Code 13] shows the same basic lifecycle as [Code 1], and [Code 14] shows volume-based state preservation, both using the sync API. In scripts, Jupyter notebooks, or environments without an async runtime, use the sync API. The method surface is identical to the async API — use `SandboxSync` instead of `Sandbox` and `ConnectionConfigSync` instead of `ConnectionConfig`, and remove the `await`/`async` keywords. The volume declaration can be reused as-is from [Code 8].
 
 ## 9. References
 
