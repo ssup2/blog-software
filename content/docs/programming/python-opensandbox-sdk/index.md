@@ -82,7 +82,7 @@ sandbox = await Sandbox.create(
 
 ## 2. Pool 이용
 
-Sandbox 생성은 Pod Scheduling과 Image Pull 때문에 수 초가 소요된다. Pool은 Sandbox를 미리 준비해두어 이 생성 지연을 요청 경로에서 제거하며, SDK가 Client Level에서 자체 구현한 **SDK Pool**과 OpenSandbox Controller가 Pre-Warmed Pod를 유지하는 **Controller Pool** 두 가지 방식으로 이용할 수 있다.
+Sandbox 생성은 Pod Scheduling과 Image Pull 때문에 수 초가 소요된다. Pool은 Sandbox를 미리 준비해두어 이 생성 지연을 요청 경로에서 제거하며, SDK가 Client Level에서 자체 구현한 **SDK Pool**과 OpenSandbox Controller가 Pre-Warmed Pod를 유지하는 **BatchSandbox Pool** 두 가지 방식으로 이용할 수 있다.
 
 ### 2.1. SDK Pool 이용
 
@@ -121,9 +121,9 @@ sandbox = await pool.acquire(sandbox_timeout=timedelta(minutes=30))
 
 SDK Pool은 OpenSandbox가 제공하는 기능이 아니라 SDK Level에서 일반 생성/접속 API 위에 자체 구현된 기능이다. 따라서 Server와 Controller는 Pool의 존재를 알지 못하며, Pool의 관리 주체는 Client 자신이다.
 
-### 2.2. Controller Pool 이용
+### 2.2. BatchSandbox Pool 이용
 
-```python {caption="[Code 5] Controller Pool 이용"}
+```python {caption="[Code 5] BatchSandbox Pool 이용"}
 # Allocate a pre-warmed pod from the controller-managed pool instead of creating a new pod.
 # Sandbox specs (image, entrypoint, resource) are decided by the pool's pod template
 sandbox = await Sandbox.create(
@@ -134,7 +134,7 @@ sandbox = await Sandbox.create(
 
 [Code 5]는 Controller가 관리하는 Pool에서 Sandbox를 할당받는 과정을 나타내고 있다. Platform 운영자가 Pre-Warmed Pod의 Template과 용량을 선언한 Pool Custom Resource를 미리 생성해두면, 생성 요청의 `extensions.poolRef`로 Pool 이름을 지정하는 것만으로 Controller가 새 Pod를 만드는 대신 Pool의 Pre-Warmed Pod를 할당한다. Pod가 이미 떠 있기 때문에 `image`, `entrypoint`, `resource` 같은 Sandbox 스펙은 Pool의 Template이 결정하며 요청에서는 생략한다. Pool의 용량이 가득 차면 할당이 가능해질 때까지 대기한다.
 
-SDK Pool과 비교하면 Warm 유지와 보충의 주체가 Client에서 Controller로 옮겨간 구조이다. Client는 state_store 같은 부가 인프라 없이 생성 요청만으로 이용할 수 있고 다수의 Client가 자연스럽게 하나의 Pool을 공유하는 반면, Sandbox 스펙을 요청마다 바꿀 수 없고 Pool의 생성과 용량 관리는 Platform 운영자의 몫이 된다.
+SDK Pool과 비교하면 Warm 유지와 보충의 주체가 Client에서 Controller로 옮겨간 구조이다. Client는 state_store 같은 부가 인프라 없이 생성 요청만으로 이용할 수 있고 다수의 Client가 자연스럽게 하나의 Pool을 공유하는 반면, Sandbox 스펙을 요청마다 바꿀 수 없고 Pool의 생성과 용량 관리는 Platform 운영자의 몫이 된다. 또한 Pool 할당은 batchsandbox Workload Provider 경로 전용이기 때문에, agent-sandbox Provider 구성에서는 이용할 수 없다.
 
 ## 3. 명령 실행과 File 송수신
 

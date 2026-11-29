@@ -82,7 +82,7 @@ sandbox = await Sandbox.create(
 
 ## 2. Using Pools
 
-Sandbox creation takes seconds due to pod scheduling and image pulls. A pool removes this creation latency from the request path by preparing sandboxes in advance, and it can be used in two ways: the **SDK Pool**, which the SDK implements itself at the client level, and the **Controller Pool**, where the OpenSandbox Controller maintains pre-warmed pods.
+Sandbox creation takes seconds due to pod scheduling and image pulls. A pool removes this creation latency from the request path by preparing sandboxes in advance, and it can be used in two ways: the **SDK Pool**, which the SDK implements itself at the client level, and the **BatchSandbox Pool**, where the OpenSandbox Controller maintains pre-warmed pods.
 
 ### 2.1. Using the SDK Pool
 
@@ -121,9 +121,9 @@ The Redis-backed `AsyncRedisPoolStateStore`, on the other hand, keeps the state 
 
 The SDK pool is not a feature provided by OpenSandbox — it is implemented at the SDK level on top of the ordinary create/connect APIs. The server and the controller are therefore unaware of the pool's existence, and the client itself is the pool's managing entity.
 
-### 2.2. Using the Controller Pool
+### 2.2. Using the BatchSandbox Pool
 
-```python {caption="[Code 5] Using the Controller Pool"}
+```python {caption="[Code 5] Using the BatchSandbox Pool"}
 # Allocate a pre-warmed pod from the controller-managed pool instead of creating a new pod.
 # Sandbox specs (image, entrypoint, resource) are decided by the pool's pod template
 sandbox = await Sandbox.create(
@@ -134,7 +134,7 @@ sandbox = await Sandbox.create(
 
 [Code 5] shows allocating a sandbox from the controller-managed pool. Once the platform operator creates a Pool custom resource declaring the pre-warmed pods' template and capacity, specifying the pool name in the creation request's `extensions.poolRef` makes the controller allocate a pre-warmed pod from the pool instead of creating a new pod. Since the pod is already running, sandbox specs such as `image`, `entrypoint`, and `resource` are decided by the pool's template and are omitted from the request. When the pool's capacity is exhausted, allocation waits until capacity becomes available.
 
-Compared to the SDK pool, this structure moves the warm-keeping and replenishment responsibility from the client to the controller. The client needs no extra infrastructure such as a state store and can use the pool with just a creation request, and multiple clients naturally share one pool. In exchange, sandbox specs cannot vary per request, and creating the pool and managing its capacity become the platform operator's job.
+Compared to the SDK pool, this structure moves the warm-keeping and replenishment responsibility from the client to the controller. The client needs no extra infrastructure such as a state store and can use the pool with just a creation request, and multiple clients naturally share one pool. In exchange, sandbox specs cannot vary per request, and creating the pool and managing its capacity become the platform operator's job. Also, pool allocation is exclusive to the batchsandbox workload provider path, so it is not available with the agent-sandbox provider configuration.
 
 ## 3. Command Execution and File Transfer
 
