@@ -275,9 +275,13 @@ SDK의 `pause()` / `resume()`은 동일한 API로 제공되지만, 실제 동작
 | agent-sandbox | runc | Pod만 제거, PVC 데이터만 보존 | Registry 불필요 |
 | Fast Sandbox | Firecracker MicroVM | Memory까지 보존 | `IdlePolicy` 선언시 호출 없이 자동 Pause/Wake (전용 기능) |
 
-## 7. Sandbox Pool
+## 7. Sandbox Pool 이용
 
-```python {caption="[Code 11] Sandbox Pool"}
+Sandbox 생성은 Pod Scheduling과 Image Pull 때문에 수 초가 소요된다. Pool은 Sandbox를 미리 준비해두어 이 생성 지연을 요청 경로에서 제거하며, SDK가 Client Level에서 자체 구현한 **SDK Pool**과 OpenSandbox Controller가 Pre-Warmed Pod를 유지하는 **Controller Pool** 두 가지 방식으로 이용할 수 있다.
+
+### 7.1. SDK Pool 이용
+
+```python {caption="[Code 11] SDK Pool 이용"}
 from opensandbox.pool import (
     AsyncSandboxPool,
     InMemoryAsyncPoolStateStore,
@@ -302,7 +306,7 @@ await pool.start()   # Warm up idle sandboxes in the background
 sandbox = await pool.acquire(sandbox_timeout=timedelta(minutes=30))
 ```
 
-[Code 11]은 Sandbox Pool로 미리 생성해둔 Sandbox를 꺼내 쓰는 과정을 나타내고 있다. Sandbox 생성은 Pod Scheduling과 Image Pull 때문에 수 초가 소요되는데, Pool은 `max_idle` 개수만큼 Sandbox를 미리 생성해두고 `acquire()` 시 즉시 반환하여 요청 경로에서 생성 지연을 제거한다. `acquire()`로 꺼낸 Sandbox의 소유권은 호출자에게 넘어오기 때문에, 이후에는 `destroy()`, `close()`를 포함하여 일반 Sandbox와 동일하게 이용하면 된다.
+[Code 11]은 SDK Pool로 미리 생성해둔 Sandbox를 꺼내 쓰는 과정을 나타내고 있다. SDK Pool은 `max_idle` 개수만큼 Sandbox를 미리 생성해두고 `acquire()` 시 즉시 반환한다. `acquire()`로 꺼낸 Sandbox의 소유권은 호출자에게 넘어오기 때문에, 이후에는 `destroy()`, `close()`를 포함하여 일반 Sandbox와 동일하게 이용하면 된다.
 
 꺼내 쓴 만큼은 SDK가 내부적으로 수행하는 Background Reconcile 과정이 자동으로 보충하여 idle 수를 `max_idle` 수준으로 유지하며, TTL이 임박한 idle Sandbox도 회수 후 새것으로 교체된다. Idle Sandbox가 없으면 기본 정책에 따라서 즉석 생성으로 폴백한다. Warmup 단계에는 `warmup_sandbox_preparer` Hook으로 Package 설치 같은 준비 작업을 미리 수행해둘 수 있다.
 
@@ -310,11 +314,26 @@ sandbox = await pool.acquire(sandbox_timeout=timedelta(minutes=30))
 
 반면 Redis 기반 `AsyncRedisPoolStateStore`는 상태를 Process 밖에 보존한다. 동일한 Redis를 바라보는 Process들은 동일한 `pool_name`을 지정하는 것만으로 같은 Pool 상태를 공유하기 때문에, 재시작한 Process가 idle 목록을 그대로 이어받고 다수의 Client가 하나의 Pool을 나눠 쓸 수 있다. 이 경우에도 Primary Lock을 잡은 하나의 Client만 Warmup과 보충을 수행하기 때문에 중복 생성은 발생하지 않는다.
 
-한 가지 유의할 점은 이 Pool이 OpenSandbox Controller가 제공하는 Pool Custom Resource를 이용하는 것이 아니라, SDK Level에서 일반 생성/접속 API 위에 자체 구현된 기능이라는 것이다. 따라서 Server와 Controller는 Pool의 존재를 알지 못하며, Pool의 관리 주체는 Client 자신이다.
+SDK Pool은 OpenSandbox가 제공하는 기능이 아니라 SDK Level에서 일반 생성/접속 API 위에 자체 구현된 기능이다. 따라서 Server와 Controller는 Pool의 존재를 알지 못하며, Pool의 관리 주체는 Client 자신이다.
+
+### 7.2. Controller Pool 이용
+
+```python {caption="[Code 12] Controller Pool 이용"}
+# Allocate a pre-warmed pod from the controller-managed pool instead of creating a new pod.
+# Sandbox specs (image, entrypoint, resource) are decided by the pool's pod template
+sandbox = await Sandbox.create(
+    connection_config=config,
+    extensions={"poolRef": "prewarmed-python"},
+)
+```
+
+[Code 12]는 Controller가 관리하는 Pool에서 Sandbox를 할당받는 과정을 나타내고 있다. Platform 운영자가 Pre-Warmed Pod의 Template과 용량을 선언한 Pool Custom Resource를 미리 생성해두면, 생성 요청의 `extensions.poolRef`로 Pool 이름을 지정하는 것만으로 Controller가 새 Pod를 만드는 대신 Pool의 Pre-Warmed Pod를 할당한다. Pod가 이미 떠 있기 때문에 `image`, `entrypoint`, `resource` 같은 Sandbox 스펙은 Pool의 Template이 결정하며 요청에서는 생략한다. Pool의 용량이 가득 차면 할당이 가능해질 때까지 대기한다.
+
+SDK Pool과 비교하면 Warm 유지와 보충의 주체가 Client에서 Controller로 옮겨간 구조이다. Client는 state_store 같은 부가 인프라 없이 생성 요청만으로 이용할 수 있고 다수의 Client가 자연스럽게 하나의 Pool을 공유하는 반면, Sandbox 스펙을 요청마다 바꿀 수 없고 Pool의 생성과 용량 관리는 Platform 운영자의 몫이 된다.
 
 ## 8. Sync API
 
-```python {caption="[Code 12] Sync API 기본 Lifecycle"}
+```python {caption="[Code 13] Sync API 기본 Lifecycle"}
 from opensandbox import SandboxSync
 from opensandbox.config import ConnectionConfigSync
 
@@ -331,7 +350,7 @@ finally:
     sandbox.destroy()
 ```
 
-```python {caption="[Code 13] Sync API Volume 기반 상태 보존"}
+```python {caption="[Code 14] Sync API Volume 기반 상태 보존"}
 sandbox = SandboxSync.create(
     "python:3.11",
     connection_config=config,
@@ -348,7 +367,7 @@ finally:
 sandbox = SandboxSync.connect(sandbox_id, connection_config=config)
 ```
 
-[Code 12]는 [Code 1]과 동일한 기본 Lifecycle을, [Code 13]은 Volume 기반 상태 보존을 Sync API로 이용하는 과정을 나타내고 있다. Script, Jupyter Notebook, 또는 Async Runtime이 없는 환경에서는 Sync API를 이용한다. Async API와 Method 구성이 동일하며, `Sandbox` 대신 `SandboxSync`를, `ConnectionConfig` 대신 `ConnectionConfigSync`를 이용하고 `await`/`async` 키워드만 제거하면 된다. Volume 선언은 [Code 6]과 동일하게 재사용할 수 있다.
+[Code 13]은 [Code 1]과 동일한 기본 Lifecycle을, [Code 14]는 Volume 기반 상태 보존을 Sync API로 이용하는 과정을 나타내고 있다. Script, Jupyter Notebook, 또는 Async Runtime이 없는 환경에서는 Sync API를 이용한다. Async API와 Method 구성이 동일하며, `Sandbox` 대신 `SandboxSync`를, `ConnectionConfig` 대신 `ConnectionConfigSync`를 이용하고 `await`/`async` 키워드만 제거하면 된다. Volume 선언은 [Code 6]과 동일하게 재사용할 수 있다.
 
 ## 9. 참조
 
