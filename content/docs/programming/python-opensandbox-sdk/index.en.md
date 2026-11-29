@@ -251,7 +251,7 @@ Volume(
 
 When the sandbox terminates, the server cleans up the ephemeral PVC as well, so no separate cleanup is needed. An ephemeral PVC is exclusively owned by the sandbox that created it, so generate a unique `claimName` per run; another sandbox attempting to mount the same name is rejected with `409 CONFLICT`.
 
-## 5. Sandbox Endpoint Access
+## 5. Endpoint Access
 
 ```python {caption="[Code 10] Accessing an In-Sandbox HTTP Server Endpoint"}
 import time

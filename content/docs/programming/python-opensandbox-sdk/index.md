@@ -251,7 +251,7 @@ Volume(
 
 Sandbox가 종료되면 Server가 Ephemeral PVC까지 정리하기 때문에 별도의 뒷정리도 필요 없다. Ephemeral PVC는 생성한 Sandbox가 배타적으로 소유하기 때문에 `claimName`을 실행 단위로 고유하게 생성해야 하며, 다른 Sandbox가 동일한 이름을 Mount하려고 하면 `409 CONFLICT`로 거부된다.
 
-## 5. Sandbox Endpoint 접근
+## 5. Endpoint 접근
 
 ```python {caption="[Code 10] Sandbox 내부 HTTP Server Endpoint 접근"}
 import time
