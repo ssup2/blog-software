@@ -279,7 +279,7 @@ print(signed.endpoint, signed.headers)
 
 [Code 10]은 Sandbox 내부에 HTTP Server를 띄우고 외부에서 접근 가능한 Endpoint를 얻는 과정을 나타내고 있다. Jupyter나 Preview Server처럼 Sandbox 안에서 HTTP Server를 서빙하는 경우, `get_endpoint()`로 해당 Port의 접근 주소를 얻는다. 반환된 주소는 Server의 Ingress 구성에 따라서 Sandbox에 직접 연결되는 주소이거나 Ingress Gateway를 경유하는 주소이며, `headers`에는 해당 Endpoint 접근에 필요한 Header가 담긴다. 대표적으로 Ingress Gateway가 요청을 전달할 대상 Sandbox와 Port를 찾기 위한 Route 정보인 `OpenSandbox-Ingress-To` Header가 담기며, 요청마다 함께 전달해야 한다. 불필요한 구성에서는 비어 있다.
 
-Server에 Secure Access가 활성화된 경우에는 `get_signed_endpoint()`로 지정한 시각까지만 유효한 서명된 Endpoint를 얻을 수 있으며, 결과물을 외부에 임시로 공유하는 URL 용도에 적합하다. 또한 이 경우 `headers`에는 Sandbox별로 발급되는 접근 Token인 `OpenSandbox-Secure-Access` Header가 추가되며, Gateway는 Token이 없거나 일치하지 않는 요청을 거부한다. Ingress Gateway 외에 Server 자체를 경유하는 경로도 있어서, `ConnectionConfig`에 `use_server_proxy=True`를 설정하면 Server의 Proxy API를 경유하는 주소가 반환된다.
+Server에 Secure Access가 활성화된 경우에는 `get_signed_endpoint()`로 지정한 시각까지만 유효한 서명된 Endpoint를 얻을 수 있으며, 결과물을 외부에 임시로 공유하는 URL 용도에 적합하다. 또한 이 경우 `headers`에는 Sandbox별로 발급되는 접근 Token인 `OpenSandbox-Secure-Access` Header가 추가되며, Gateway는 Token이 없거나 일치하지 않는 요청을 거부한다.
 
 ## 6. Egress 제한
 

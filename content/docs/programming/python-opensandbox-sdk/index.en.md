@@ -279,7 +279,7 @@ print(signed.endpoint, signed.headers)
 
 [Code 10] shows starting an HTTP server inside the sandbox and obtaining an externally reachable endpoint. When serving an HTTP server inside the sandbox, such as Jupyter or a preview server, `get_endpoint()` returns the access address for the port. Depending on the server's ingress configuration, the returned address either connects directly to the sandbox or goes through the ingress gateway, and `headers` carries the headers required to access the endpoint. Typically it contains the `OpenSandbox-Ingress-To` header — route information for the ingress gateway to find the target sandbox and port to forward the request to — and it must be sent with every request. It is empty in configurations that do not need it.
 
-When Secure Access is enabled on the server, `get_signed_endpoint()` returns a signed endpoint valid only until the given time, which fits temporary URLs for sharing results externally. In this case, `headers` additionally carries the `OpenSandbox-Secure-Access` header, a per-sandbox access token, and the gateway rejects requests with a missing or mismatched token. Besides the Ingress Gateway, there is also a path through the Server itself: setting `use_server_proxy=True` on `ConnectionConfig` returns an address that goes through the Server's proxy API.
+When Secure Access is enabled on the server, `get_signed_endpoint()` returns a signed endpoint valid only until the given time, which fits temporary URLs for sharing results externally. In this case, `headers` additionally carries the `OpenSandbox-Secure-Access` header, a per-sandbox access token, and the gateway rejects requests with a missing or mismatched token.
 
 ## 6. Egress Restriction
 
