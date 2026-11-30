@@ -304,7 +304,11 @@ sandbox = await Sandbox.create(
 
 [Code 11]은 Package 설치 경로와 내부 DB만 허용하는 Allowlist 선언을 나타내고 있다. Prompt Injection으로 생성된 유출 Code처럼 Sandbox에서 실행되는 Code는 신뢰할 수 없기 때문에, Sandbox 생성시 **모든 Egress를 기본적으로 거부(Default-Deny)하고 필요한 목적지만 Allowlist로 허용**하는 것을 기본 패턴으로 선언한다.
 
-Rule은 `target` 값에 따라서 **Domain 기반**(FQDN, Wildcard Domain)과 **IP 기반**(IP, CIDR)으로 나뉘며, 두 종류는 Rule을 수행하는 주체와 방식이 다르기 때문에 제약도 다르다. Domain Rule은 Egress Sidecar의 DNS Proxy가 Domain 조회 시점에 평가하기 때문에 Port라는 차원이 존재하지 않으며, `ports`와 조합하면 Validation Error로 거부된다. 반면 IP/CIDR Rule은 nftables가 Packet 수준에서 수행하기 때문에 `ports`로 TCP 목적지 Port까지 제한할 수 있지만, nftables가 함께 활성화되는 `[egress] mode = "dns+nft"` 설정에서만 실제로 적용된다. 기본값인 `[egress] mode = "dns"` 설정에서는 IP/CIDR Rule이 거부되지 않고 조용히 무시되기 때문에 주의가 필요하다.
+Rule은 `target` 값에 따라서 **Domain 기반**(FQDN, Wildcard Domain)과 **IP 기반**(IP, CIDR)으로 나뉜다. Domain Rule은 Egress Sidecar의 DNS Proxy가 Domain을 조회하는 시점에 허용 여부를 판단한다. 이 시점에는 어느 Port로 접속할지가 아직 정해지지 않았기 때문에 Domain Rule에는 `ports`를 함께 쓸 수 없으며, 조합하면 Validation Error로 거부된다. 반면 IP/CIDR Rule은 nftables가 실제 Packet을 보고 판단하기 때문에 `ports`로 TCP 목적지 Port까지 제한할 수 있다.
+
+단, IP/CIDR Rule이 실제로 동작하려면 Server에 nftables를 함께 켜는 `[egress] mode = "dns+nft"` 설정이 필요하다. 기본값인 `[egress] mode = "dns"` 설정에서는 DNS Proxy만 동작하기 때문에, IP/CIDR Rule이 에러 없이 받아들여지지만 실제로는 적용되지 않는다. 세 번째 Mode인 `[egress] mode = "forward"`는 성격이 다르다. Sandbox별 Rule을 평가하지 않고, 모든 Sandbox의 모든 TCP 연결을 지정된 Upstream Proxy로 터널링한다. 어디로 나갈 수 있는지도 Upstream Proxy가 결정하기 때문에, 목적지 제어를 공용 Proxy 한 곳에서 일괄 관리하는 환경에 맞는 Mode이다.
+
+Upstream Proxy는 `[egress].upstream_proxy`로 설정한다. `forward` Mode에서는 모든 연결이 향하는 목적지이기 때문에 필수이고, `dns+nft` Mode에서는 선택 사항이다. 후자에서 설정하면 Sidecar의 검사를 통과한 요청이 바로 외부로 나가는 대신 Upstream Proxy를 한 번 더 경유한다.
 
 ```python {caption="[Code 12] Egress Rule 런타임 변경"}
 # Inspect the currently applied policy
@@ -373,8 +377,8 @@ sandbox = await Sandbox.create(
     "python:3.11",
     connection_config=config,
     network_policy=NetworkPolicy(
-        default_action="deny",
-        egress=[NetworkRule(action="allow", target="api.github.com")],
+        default_action="deny",  # deny every other destination
+        egress=[NetworkRule(action="allow", target="api.github.com")],  # allow only the binding's host
     ),
     credential_proxy=CredentialProxyConfig(enabled=True),  # Transparent MITM injection
 )
@@ -383,35 +387,51 @@ sandbox = await Sandbox.create(
 await sandbox.credential_vault.create(
     credentials=[Credential(
         name="github-token",
-        source=InlineCredentialSource(type="inline", value="ghp_realtoken..."),
+        source=InlineCredentialSource(type="inline", value="ghp_realtoken..."),  # source.type
     )],
     bindings=[CredentialBinding(
         name="github-api",
         match=CredentialMatch(hosts=["api.github.com"]),
-        auth=CredentialAuth(type="bearer", credential="github-token"),
+        auth=CredentialAuth(type="bearer", credential="github-token"),  # auth.type
     )],
 )
 ```
 
-[Code 15]는 진짜 Credential을 Sandbox에 넣지 않고 외부 API 인증을 처리하는 Credential Vault 설정 과정을 나타내고 있다. 진짜 비밀은 Egress Sidecar의 Vault에만 기록되고 Sandbox 내부는 가짜 또는 빈 값으로 동작하며, 허용된 HTTPS 요청이 Binding의 `match`(Host, Method, Path)에 일치하면 Sidecar가 투명 MITM으로 나가는 요청에 인증 Header를 주입한다. Prompt Injection으로 생성된 Code가 환경변수나 Filesystem을 뒤져도 유출할 비밀 자체가 Sandbox 안에 없다.
+[Code 15]는 진짜 Credential을 Sandbox에 넣지 않고 외부 API 인증을 처리하는 Credential Vault 설정 과정을 나타내고 있다. 진짜 Secret은 Egress Sidecar의 Vault에만 기록되고 Sandbox 내부는 가짜 또는 빈 값으로 동작하며, 허용된 HTTPS 요청이 Binding의 `match`(Host, Method, Path)에 일치하면 Sidecar가 **Transparent MITM**(Man-in-the-Middle) 방식으로 나가는 요청에 인증 Header를 주입한다. Prompt Injection으로 생성된 Code가 환경변수나 Filesystem을 뒤져도 유출할 Secret 자체가 Sandbox 안에 없다.
 
-`auth.type`은 `bearer`, `basic`, `apiKey`, `customHeaders`, `passthrough`를 지원하고, 비밀을 Inline 대신 외부 Exchange Endpoint에서 동적으로 받아오는 Source도 선언할 수 있다. Vault 조회 API는 비밀 값이 제거된 Metadata만 반환한다. 전제 조건으로 Server의 `[egress] mode = "dns+nft"`, Default-Deny Egress Policy에 Binding 대상 Host의 Allow Rule, 그리고 생성 요청의 `credential_proxy` 활성화가 모두 필요하다.
+Credential의 `source.type`은 Secret 값을 어디서 가져올지 결정한다. [Code 15]의 `inline`은 요청에 담은 값을 그대로 Vault에 저장하는 방식이고, `exchange`는 값 대신 외부 Endpoint를 지정해서 Sidecar가 요청 시점마다 Secret을 동적으로 받아오는 방식이다. 어느 방식이든 Vault 조회 API는 Secret 값이 제거된 Metadata만 반환한다.
 
-## 9. 진단과 관측
+Binding의 `auth.type`은 `source.type`과는 별개의 필드로, 일치한 요청에 Credential을 어떤 형태로 주입할지 결정한다.
 
-```python {caption="[Code 16] 진단 정보와 Metrics 조회"}
+* `bearer` : `Authorization: Bearer <값>` Header를 주입한다.
+* `basic` : `Authorization: Basic <값>` Header를 주입한다. Credential 값은 base64로 인코딩된 `username:password`여야 한다.
+* `apiKey` : 지정한 이름의 Header에 Credential 값을 주입한다.
+* `customHeaders` : 여러 Header를 각각의 Credential로 주입한다.
+* `passthrough` : Header를 주입하지 않는다. Header가 아니라 Path, Query String, Body의 Placeholder에 Credential이 필요한 API에서 치환 기능과 함께 이용한다.
+
+Credential Vault를 이용하려면 세 가지 전제 조건이 필요하다. 먼저 Server 설정이 `[egress] mode = "dns+nft"`여야 한다. DNS 전용 Mode는 IP 직접 접속으로 우회할 수 있어서, Credential Vault는 nftables까지 켜진 Mode에서만 활성화된다. 다음으로 [Code 15]의 `network_policy`처럼 Binding 대상 Host만 허용하고 나머지는 기본 거부로 막아야 한다. 주입은 Egress Policy를 통과한 요청에만 일어나고, 나머지를 막아야 Credential이 실린 요청이 다른 곳으로 나가지 않는다. 마지막으로 생성 요청에서 `credential_proxy`를 활성화해야 한다. Header 주입이 Sidecar의 Transparent MITM 위에서 동작하기 때문이다.
+
+## 9. Monitoring
+
+```python {caption="[Code 16] Metrics와 진단 정보 조회"}
 # Current resource usage (CPU, memory, I/O)
 metrics = await sandbox.get_metrics()
 
 # Diagnostic logs and events by scope
-logs = await sandbox.get_diagnostic_logs(scope="all")        # container, lifecycle, all
-events = await sandbox.get_diagnostic_events(scope="lifecycle")  # runtime, lifecycle, all
+logs = await sandbox.get_diagnostic_logs(scope="all")        # container, all
+events = await sandbox.get_diagnostic_events(scope="runtime")  # runtime, all
 
 # Attach operational metadata — set a key to None to remove it
 info = await sandbox.patch_metadata({"team": "sre", "ticket": None})
 ```
 
-[Code 16]은 실행 중인 Sandbox의 상태를 조회하고 운영 Metadata를 관리하는 과정을 나타내고 있다. `get_metrics()`는 CPU, Memory, I/O 사용량을, `get_diagnostic_logs()`와 `get_diagnostic_events()`는 Scope 단위의 진단 Log와 Event를 반환해서 "Sandbox가 왜 안 뜨는가, 무엇을 하고 있는가"를 Client에서 직접 확인할 수 있다. `patch_metadata()`는 운영 Label을 Sandbox에 붙이는 용도이며 값에 `None`을 주면 해당 Key가 제거된다. Sandbox 목록과 필터 조회는 `SandboxManager`를 통해서 제공된다.
+[Code 16]은 실행 중인 Sandbox의 상태를 조회하고 운영 Metadata를 관리하는 과정을 나타내고 있다. `get_metrics()`는 CPU, Memory, I/O 사용량을 반환한다. `get_diagnostic_logs()`와 `get_diagnostic_events()`는 진단용 Log와 Event를 반환하며, 어느 영역의 기록을 볼지 `scope` 인자로 선택한다. `scope`에 지정할 수 있는 값은 Runtime(Docker, Kubernetes)이 정의하며, 지원하지 않는 값은 400 에러로 거부된다. 현재 지원하는 값은 다음과 같다.
+
+* Log의 `container` : Sandbox Container가 stdout/stderr로 남긴 출력을 반환한다.
+* Event의 `runtime` : Container 시작, 종료, Pause 같은 Runtime의 상태 변화 Event를 반환한다.
+* 공통 `all` : Runtime이 제공할 수 있는 모든 기록을 반환한다. 현재 Backend는 Log에는 Container 출력만, Event에는 Runtime Event만 기여한다.
+
+`patch_metadata()`는 운영 Label을 Sandbox에 붙이는 용도이며 값에 `None`을 주면 해당 Key가 제거된다. Sandbox 목록과 필터 조회는 `SandboxManager`를 통해서 제공된다.
 
 ## 10. Sync API
 

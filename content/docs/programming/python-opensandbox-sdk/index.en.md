@@ -304,7 +304,11 @@ sandbox = await Sandbox.create(
 
 [Code 11] shows an allowlist declaration permitting only package installation paths and an internal database. Since code running in a sandbox cannot be trusted — such as exfiltration code produced by prompt injection — declare the baseline pattern at creation time: **deny all egress by default (default-deny) and allow only the required destinations through an allowlist**.
 
-Rules are divided by the `target` value into **domain-based** (FQDNs, wildcard domains) and **IP-based** (IPs, CIDRs) rules, and since the two kinds are enforced by different components in different ways, their constraints differ as well. Domain rules are evaluated by the egress sidecar's DNS proxy at domain lookup time, where no port dimension exists, so combining them with `ports` is rejected with a validation error. IP/CIDR rules, on the other hand, are enforced by nftables at the packet level, so `ports` can restrict TCP destination ports — but they are actually applied only with the `[egress] mode = "dns+nft"` setting, which activates nftables alongside the DNS proxy. Beware that with the default `[egress] mode = "dns"` setting, IP/CIDR rules are not rejected but silently ignored.
+Rules are divided by the `target` value into **domain-based** (FQDNs, wildcard domains) and **IP-based** (IPs, CIDRs) rules. A domain rule is judged by the egress sidecar's DNS proxy at the moment the domain is looked up. At that moment, which port the connection will use is not yet decided, so domain rules cannot be combined with `ports` — the combination is rejected with a validation error. IP/CIDR rules, in contrast, are judged by nftables looking at actual packets, so `ports` can restrict TCP destination ports.
+
+For IP/CIDR rules to actually work, however, the server needs the `[egress] mode = "dns+nft"` setting, which turns on nftables as well. With the default `[egress] mode = "dns"` setting, only the DNS proxy runs, so IP/CIDR rules are accepted without an error but are never applied. The third mode, `[egress] mode = "forward"`, is different in nature. It evaluates no per-sandbox rules and tunnels every TCP connection of every sandbox to the designated upstream proxy. Where traffic may go is also decided by the upstream proxy, so this mode fits environments that manage destination control centrally at one shared proxy.
+
+The upstream proxy is configured with `[egress].upstream_proxy`. In `forward` mode it is mandatory, since it is the destination every connection is tunneled to; in `dns+nft` mode it is optional. When set in the latter, requests that pass the sidecar's inspection exit via the upstream proxy instead of going straight out.
 
 ```python {caption="[Code 12] Changing Egress Rules at Runtime"}
 # Inspect the currently applied policy
@@ -373,8 +377,8 @@ sandbox = await Sandbox.create(
     "python:3.11",
     connection_config=config,
     network_policy=NetworkPolicy(
-        default_action="deny",
-        egress=[NetworkRule(action="allow", target="api.github.com")],
+        default_action="deny",  # deny every other destination
+        egress=[NetworkRule(action="allow", target="api.github.com")],  # allow only the binding's host
     ),
     credential_proxy=CredentialProxyConfig(enabled=True),  # Transparent MITM injection
 )
@@ -383,35 +387,51 @@ sandbox = await Sandbox.create(
 await sandbox.credential_vault.create(
     credentials=[Credential(
         name="github-token",
-        source=InlineCredentialSource(type="inline", value="ghp_realtoken..."),
+        source=InlineCredentialSource(type="inline", value="ghp_realtoken..."),  # source.type
     )],
     bindings=[CredentialBinding(
         name="github-api",
         match=CredentialMatch(hosts=["api.github.com"]),
-        auth=CredentialAuth(type="bearer", credential="github-token"),
+        auth=CredentialAuth(type="bearer", credential="github-token"),  # auth.type
     )],
 )
 ```
 
-[Code 15] shows configuring the Credential Vault, which handles external API authentication without putting real credentials into the sandbox. The real secret is written only to the egress sidecar's vault while the sandbox runs with fake or empty values, and when an allowed HTTPS request matches a binding's `match` (host, method, path), the sidecar injects the authentication header into the outgoing request via transparent MITM. Even if code produced by prompt injection scans environment variables or the filesystem, there is no secret inside the sandbox to exfiltrate.
+[Code 15] shows configuring the Credential Vault, which handles external API authentication without putting real credentials into the sandbox. The real secret is written only to the egress sidecar's vault while the sandbox runs with fake or empty values, and when an allowed HTTPS request matches a binding's `match` (host, method, path), the sidecar injects the authentication header into the outgoing request via **transparent MITM** (man-in-the-middle). Even if code produced by prompt injection scans environment variables or the filesystem, there is no secret inside the sandbox to exfiltrate.
 
-`auth.type` supports `bearer`, `basic`, `apiKey`, `customHeaders`, and `passthrough`, and a source that resolves the secret dynamically from an external exchange endpoint can be declared instead of inline material. The vault query APIs return only metadata with secret values redacted. The prerequisites are the server's `[egress] mode = "dns+nft"`, a default-deny egress policy with allow rules for the bound hosts, and `credential_proxy` enabled in the creation request.
+A credential's `source.type` decides where the secret value comes from. `inline` in [Code 15] stores the value carried in the request directly in the vault, while `exchange` specifies an external endpoint instead of a value so the sidecar resolves the secret dynamically at request time. Either way, the vault query APIs return only metadata with secret values redacted.
 
-## 9. Diagnostics and Observability
+A binding's `auth.type` is a separate field from `source.type`, and it decides in what form the credential is injected into a request that matches the binding.
 
-```python {caption="[Code 16] Querying Diagnostics and Metrics"}
+* `bearer` : Injects an `Authorization: Bearer <value>` header.
+* `basic` : Injects an `Authorization: Basic <value>` header. The credential value must already be base64-encoded `username:password`.
+* `apiKey` : Injects the credential value into a header with the configured name.
+* `customHeaders` : Injects multiple headers, each backed by its own credential.
+* `passthrough` : Injects no auth header. Use it together with substitutions for APIs that need the credential in a path, query string, or body placeholder rather than a header.
+
+Using the Credential Vault has three prerequisites. First, the server must run with `[egress] mode = "dns+nft"`. DNS-only mode can be bypassed by connecting directly to an IP, so the Credential Vault activates only in the mode that also turns on nftables. Second, as in the `network_policy` of [Code 15], only the hosts the bindings use should be allowed and everything else must stay default-denied. Injection happens only for requests that pass the egress policy, and blocking the rest keeps requests carrying credentials from going anywhere else. Finally, `credential_proxy` must be enabled in the creation request, because header injection runs on top of the sidecar's transparent MITM.
+
+## 9. Monitoring
+
+```python {caption="[Code 16] Querying Metrics and Diagnostics"}
 # Current resource usage (CPU, memory, I/O)
 metrics = await sandbox.get_metrics()
 
 # Diagnostic logs and events by scope
-logs = await sandbox.get_diagnostic_logs(scope="all")        # container, lifecycle, all
-events = await sandbox.get_diagnostic_events(scope="lifecycle")  # runtime, lifecycle, all
+logs = await sandbox.get_diagnostic_logs(scope="all")        # container, all
+events = await sandbox.get_diagnostic_events(scope="runtime")  # runtime, all
 
 # Attach operational metadata — set a key to None to remove it
 info = await sandbox.patch_metadata({"team": "sre", "ticket": None})
 ```
 
-[Code 16] shows querying the state of a running sandbox and managing operational metadata. `get_metrics()` returns CPU, memory, and I/O usage, and `get_diagnostic_logs()` and `get_diagnostic_events()` return scoped diagnostic logs and events, so "why is this sandbox not coming up, what is it doing" can be checked directly from the client. `patch_metadata()` attaches operational labels to the sandbox, and setting a value to `None` removes that key. Listing and filtering sandboxes is provided through `SandboxManager`.
+[Code 16] shows querying the state of a running sandbox and managing operational metadata. `get_metrics()` returns CPU, memory, and I/O usage. `get_diagnostic_logs()` and `get_diagnostic_events()` return diagnostic logs and events, and the `scope` argument selects which area's records to look at. The values accepted for `scope` are defined by the runtime (Docker, Kubernetes), and unsupported values are rejected with a 400 error. The currently supported values are:
+
+* `container` for logs : Returns the output the sandbox container wrote to stdout/stderr.
+* `runtime` for events : Returns the runtime's state-change events such as container start, stop, and pause.
+* `all` for both : Returns every record the runtime can provide. The current backends contribute only container output to logs and only runtime events to events.
+
+`patch_metadata()` attaches operational labels to the sandbox, and setting a value to `None` removes that key. Listing and filtering sandboxes is provided through `SandboxManager`.
 
 ## 10. Sync API
 
