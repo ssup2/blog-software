@@ -110,6 +110,23 @@ Caps Hardening(위 1차 세트)은 두 집행자 모두 Pod 안이므로 공존 
 2. **실측 검증 필수** (업스트림 미테스트 조합): ① 내부 mTLS 호출 정상,
    ② 외부 Allowlist 통과/차단 정상, ③ Sidecar 재시작 후 iptables/nftables 규칙 생존.
 
+### 제약: Credential Vault는 공존 불가 → Two-Lane 모델
+
+Credential Vault 가이드는 "같은 Network Namespace에 투명 Mesh Sidecar(Istio/Envoy
+주입)가 없을 것"을 명시적으로 요구한다 — Egress Sidecar가 유일한 투명 Outbound
+가로채기 계층이어야 하며, 범위 분할 공존 구성도 이 요구사항 밖이다.
+Istio로 동등 구현도 불가: Outbound TLS MITM 미지원, Secret을 CR에 넣지 않는 주입
+수단 부재, Sandbox 단위 동적 Binding이 istiod Push 모델과 충돌.
+
+운영 모델:
+
+* **기본 Lane** : Istio Sidecar + OpenSandbox egress 공존 (위 범위 분할).
+  Credential Vault 미사용. 대부분의 Sandbox가 여기에 해당.
+* **Credential Vault Lane** : 필요한 Workload만 전용 Sandbox Namespace(Istio 미주입) +
+  전용 Server 인스턴스로 분리. OpenSandbox 설정은 Server 단위이므로
+  Server 추가 배포로 Namespace를 나누는 것이 설계에 맞는 패턴
+  (gVisor/runc 분리와 같은 "Server당 프로필" 원리).
+
 ## 한계와 후속 후보
 
 - Istio Sidecar 유지 구성의 잔여 한계: TLS Passthrough의 SNI Allowlist는
