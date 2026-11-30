@@ -89,7 +89,7 @@ d.box(160, 540, 200, 60, ["veth1", "(Pod netns 측 Peer)"])
 d.arrow([(260, 490), (260, 540)], both=True, label="veth pair", lx=310, ly=515)
 
 # egress proxy in pod netns
-d.box(560, 440, 280, 110, ["Egress / CV Proxy", "(OpenSandbox Sidecar)", "검사, MITM Header 주입"])
+d.box(560, 440, 280, 110, ["Egress / CV Proxy", "(OpenSandbox Sidecar)", "검사, MITM Header 주입", "내부 CIDR는 Passthrough"])
 d.arrow([(360, 570), (700, 570), (700, 550)], label="FORWARD 경로 — Istio 미경유 (excludeInterfaces: veth1 전제)", lx=615, ly=592)
 
 # istio envoy in pod netns
@@ -106,5 +106,7 @@ d.box(1170, 150, 190, 80, ["Internal Mesh", "Service (mTLS)"])
 d.box(1170, 290, 190, 80, ["External", "(Allowlist 목적지)"])
 d.arrow([(840, 200), (1170, 195)], label="내부 (mTLS)", lx=1000, ly=182)
 d.arrow([(840, 530), (860, 530), (860, 585), (1120, 585), (1120, 330), (1170, 330)], label="외부 직행 (Istio 비경유 — 범위 분할)", lx=985, ly=570)
+
+d.text(565, 645, "원칙: 경계의 User 쪽에는 집행 요소를 두지 않는다 — 검사/주입/차단은 모두 Pod netns 측에서 수행", fs=FS-2)
 
 d.save(OUT)

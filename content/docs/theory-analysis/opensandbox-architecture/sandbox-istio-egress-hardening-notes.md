@@ -127,6 +127,66 @@ Istio로 동등 구현도 불가: Outbound TLS MITM 미지원, Secret을 CR에 �
   Server 추가 배포로 Namespace를 나누는 것이 설계에 맞는 패턴
   (gVisor/runc 분리와 같은 "Server당 프로필" 원리).
 
+## Proxied Network 모드 제안 (Nested Network Namespace) — Upstream 기여 후보
+
+![Proxied Network netns 구조](images/sandbox-netns-proxied.png)
+
+경계를 Capability에서 **Network Namespace**로 올리는 제안. User 프로세스를 inner netns에
+넣고 유일한 출구를 veth로 만들면, 검사/주입/차단 규칙이 전부 Pod netns(User가 도달
+불가)에 있으므로 User가 inner netns에서 NET_ADMIN을 가져도 무해하다 — Caps Drop과
+UID 1337 우회 논의가 통째로 불필요해진다.
+
+동기: Credential Vault 가이드는 "같은 netns에 투명 Mesh Sidecar(Istio) 금지"를
+요구해서 범위 분할 공존으로도 CV는 지원 밖이다. 이 구조에서는 User Flow를 투명하게
+가로채는 계층이 CV Proxy 하나뿐이고(Istio는 Proxy가 종단 후 재발신한 별개 세그먼트만
+처리), 요구사항의 취지가 구조적으로 충족된다 → **Mesh + CV 동시 충족의 유일한 경로**.
+
+### 현재 상태와 구현 지점
+
+* execd Isolated Session은 이미 bwrap으로 PID/UTS/IPC/cgroup(+User) Namespace 격리를
+  제공하지만, 네트워크는 `ShareNet`(Pod netns 공유) 또는 `--unshare-net`(Loopback만,
+  연결 없음) 두 모드뿐 — "Proxy 경유 연결"이라는 중간 모드가 없다.
+* 제안 = execd에 **Proxied Network 모드** 추가: inner netns + veth 생성, Egress
+  Sidecar가 veth의 Pod netns 측 수신점이 되는 구조. Pod 내 Container별 netns 지정은
+  k8s가 지원하지 않으므로 PID 1인 execd만이 구현 가능한 지점이다. 선례:
+  slirp4netns/pasta(rootless Podman), gVisor netstack.
+
+### 배치 원칙: 집행 요소는 경계의 반대편에
+
+Egress Proxy를 inner netns에 넣으면 안 된다. User와 Proxy가 다시 한 netns에 동거하여
+강제 라우팅 규칙이 User 손에 닿고(오늘의 문제를 한 층 아래로 복사), Proxy의 재발신도
+Forwarded가 되어 Istio OUTPUT 캡처를 놓친다(내부행 mTLS 불가). CV Vault Socket
+보호에도 경계 한 겹이 사라진다. 원칙: **경계의 User 쪽에는 veth 출구 하나만 두고,
+검사/주입/차단은 전부 Pod netns 측에서 수행한다.** Proxy 자체의 격리가 필요하면
+3단 netns(User ↔ Proxy ↔ Pod)가 답이지만 Platform 신뢰 Component라 보통 과설계.
+
+### Istio 공존 전제 (Pod Annotation, Template로 강제)
+
+* `traffic.sidecar.istio.io/includeOutboundIPRanges: "<Cluster CIDR>"` —
+  Envoy는 내부행(Proxy 재발신 중 Locally-Generated)만 캡처, 외부행은 직행
+* `traffic.sidecar.istio.io/excludeInterfaces: "veth1"` — **필수.** veth로 유입되는
+  Forwarded 트래픽은 OUTPUT은 안 타지만 PREROUTING의 ISTIO_INBOUND(15006 Redirect)에는
+  걸린다. 인터페이스 제외로 Inbound 캡처에서 빼야 의도한 FORWARD 경로가 성립
+
+### MITM(Credential Vault) 성립성 점검
+
+* CA 신뢰 주입: 파일시스템/환경변수 기반이라 netns 분리와 무관 — 영향 없음
+* 원 목적지 복원: Forwarded 트래픽도 PREROUTING DNAT + `SO_ORIGINAL_DST` 또는
+  TPROXY로 복원 가능 (mitmproxy 표준 투명 모드, 구현 시 route_localnet/TPROXY 배선)
+* DNS: inner netns resolv.conf가 Proxy(veth peer)를 직접 가리키면 끝 —
+  53번 가로채기 규칙과 Istio DNS Capture 경합이 모두 사라짐
+* Fail-Closed: Proxy가 유일한 물리적 출구라 토폴로지 수준에서 보장 (현재의
+  "caps로 지킨 nftables Fence"보다 강함)
+* 설계 선택: 내부행 트래픽도 Proxy를 지나므로 **Cluster CIDR는 MITM 없이
+  Passthrough** 처리 (CV Binding은 외부 Host 대상이라 기능 손실 없음, 이중 TLS 회피)
+
+### 검증/기여 순서
+
+1. dev 실측: veth 배선 PoC(수동) → CV Header 주입, Fail-Closed(Vault Socket 차단 시
+   503), 내부 mTLS, Sidecar 재시작 후 규칙 생존
+2. Upstream 제안: execd Proxied Network 모드 + Egress Sidecar veth 수신 지원
+   (위 다이어그램과 MITM 점검 내용이 제안 근거)
+
 ## 한계와 후속 후보
 
 - Istio Sidecar 유지 구성의 잔여 한계: TLS Passthrough의 SNI Allowlist는
