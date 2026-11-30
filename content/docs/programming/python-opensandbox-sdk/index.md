@@ -279,7 +279,7 @@ print(signed.endpoint, signed.headers)
 
 [Code 10]은 Sandbox 내부에 HTTP Server를 띄우고 외부에서 접근 가능한 Endpoint를 얻는 과정을 나타내고 있다. Jupyter나 Preview Server처럼 Sandbox 안에서 HTTP Server를 서빙하는 경우, `get_endpoint()`로 해당 Port의 접근 주소를 얻는다. 반환된 주소는 Server의 Ingress 구성에 따라서 Sandbox에 직접 연결되는 주소이거나 Ingress Gateway를 경유하는 주소이며, `headers`에는 해당 Endpoint 접근에 필요한 Header가 담긴다. 대표적으로 Ingress Gateway가 요청을 전달할 대상 Sandbox와 Port를 찾기 위한 Route 정보인 `OpenSandbox-Ingress-To` Header가 담기며, 요청마다 함께 전달해야 한다. 불필요한 구성에서는 비어 있다.
 
-Server에 Secure Access가 활성화된 경우에는 `get_signed_endpoint()`로 지정한 시각까지만 유효한 서명된 Endpoint를 얻을 수 있으며, 결과물을 외부에 임시로 공유하는 URL 용도에 적합하다. 또한 이 경우 `headers`에는 Sandbox별로 발급되는 접근 Token인 `OpenSandbox-Secure-Access` Header가 추가되며, Gateway는 Token이 없거나 일치하지 않는 요청을 거부한다.
+Server에 Secure Access가 활성화된 경우에는 `get_signed_endpoint()`로 지정한 시각까지만 유효한 서명된 Endpoint를 얻을 수 있으며, 결과물을 외부에 임시로 공유하는 URL 용도에 적합하다. 또한 이 경우 `headers`에는 Sandbox별로 발급되는 접근 Token인 `OpenSandbox-Secure-Access` Header가 추가되며, Gateway는 Token이 없거나 일치하지 않는 요청을 거부한다. Ingress Gateway 외에 Server 자체를 경유하는 경로도 있어서, `ConnectionConfig`에 `use_server_proxy=True`를 설정하면 Server의 Proxy API를 경유하는 주소가 반환된다.
 
 ## 6. Egress 제한
 
@@ -306,9 +306,24 @@ sandbox = await Sandbox.create(
 
 Rule은 `target` 값에 따라서 **Domain 기반**(FQDN, Wildcard Domain)과 **IP 기반**(IP, CIDR)으로 나뉘며, 두 종류는 Rule을 수행하는 주체와 방식이 다르기 때문에 제약도 다르다. Domain Rule은 Egress Sidecar의 DNS Proxy가 Domain 조회 시점에 평가하기 때문에 Port라는 차원이 존재하지 않으며, `ports`와 조합하면 Validation Error로 거부된다. 반면 IP/CIDR Rule은 nftables가 Packet 수준에서 수행하기 때문에 `ports`로 TCP 목적지 Port까지 제한할 수 있지만, nftables가 함께 활성화되는 `[egress] mode = "dns+nft"` 설정에서만 실제로 적용된다. 기본값인 `[egress] mode = "dns"` 설정에서는 IP/CIDR Rule이 거부되지 않고 조용히 무시되기 때문에 주의가 필요하다.
 
+```python {caption="[Code 12] Egress Rule 런타임 변경"}
+# Inspect the currently applied policy
+policy = await sandbox.get_egress_policy()
+
+# Add rules while the sandbox is running
+await sandbox.patch_egress_rules([
+    NetworkRule(action="allow", target="api.github.com"),
+])
+
+# Remove rules by target
+await sandbox.delete_egress_rules(["api.github.com"])
+```
+
+[Code 12]는 실행 중인 Sandbox의 Egress Rule을 조회하고 변경하는 과정을 나타내고 있다. Egress Policy는 생성 시점에만 선언할 수 있는 것이 아니라, `patch_egress_rules()`로 Rule을 추가하고 `delete_egress_rules()`로 `target` 기준 제거할 수 있다. 최소 Allowlist로 시작한 후 사용자가 승인한 목적지를 점진적으로 열어주는 대화형 승인 패턴에 적합하다.
+
 ## 7. Pause/Resume
 
-```python {caption="[Code 12] Pause/Resume 요청과 상태 확인"}
+```python {caption="[Code 13] Pause/Resume 요청과 상태 확인"}
 # Asynchronous request — does not become Paused immediately
 await sandbox.pause()
 
@@ -322,7 +337,7 @@ while True:
 sandbox = await Sandbox.resume(sandbox.id, connection_config=config)
 ```
 
-[Code 12]는 Pause를 요청하고 상태 전환을 확인한 후 Resume하는 과정을 나타내고 있다. Pause는 Sandbox를 유휴 상태로 전환하여 Compute Resource를 반납하는 동작이며, Resume은 Pause된 Sandbox를 동일한 `sandboxId`로 재개하는 동작이다. `pause()`는 비동기 요청이기 때문에 즉시 Paused 상태가 되지 않으며, `get_info()`를 통해서 상태 전환을 확인해야 한다.
+[Code 13]은 Pause를 요청하고 상태 전환을 확인한 후 Resume하는 과정을 나타내고 있다. Pause는 Sandbox를 유휴 상태로 전환하여 Compute Resource를 반납하는 동작이며, Resume은 Pause된 Sandbox를 동일한 `sandboxId`로 재개하는 동작이다. `pause()`는 비동기 요청이기 때문에 즉시 Paused 상태가 되지 않으며, `get_info()`를 통해서 상태 전환을 확인해야 한다.
 
 SDK의 `pause()` / `resume()`은 동일한 API로 제공되지만, 실제 동작과 가용성은 Server가 Sandbox를 어떤 방식으로 실행하도록 구성되어 있는지에 따라서 달라진다. Sandbox의 실행 방식은 Workload Provider 종류(batchsandbox, agent-sandbox), Container Runtime 종류(runc, gVisor), Fast Sandbox 이용 여부 같은 Server 구성이 결정하며, Client는 API 호출만으로 이 차이를 구분할 수 없다. 따라서 `pause()`를 이용하는 Client Code는 Server 구성에 따른 의미 차이를 알고 있어야 한다. Server 구성별 동작 차이는 다음과 같다.
 
@@ -333,9 +348,74 @@ SDK의 `pause()` / `resume()`은 동일한 API로 제공되지만, 실제 동작
 | agent-sandbox | runc | Pod만 제거, PVC 데이터만 보존 | Registry 불필요 |
 | Fast Sandbox | Firecracker MicroVM | Memory까지 보존 | `IdlePolicy` 선언시 호출 없이 자동 Pause/Wake (전용 기능) |
 
-## 8. Sync API
+```python {caption="[Code 14] 명시적 Snapshot 생성과 복원"}
+# Persist a snapshot while the sandbox keeps running
+snapshot = await sandbox.create_snapshot(name="before-upgrade", mode="full")
 
-```python {caption="[Code 13] Sync API 기본 Lifecycle"}
+# Later: create a new sandbox restored from the snapshot
+restored = await Sandbox.create(
+    snapshot_id=snapshot.id,
+    connection_config=config,
+)
+```
+
+[Code 14]는 실행 중인 Sandbox의 Snapshot을 명시적으로 생성하고, 그 Snapshot으로부터 새 Sandbox를 복원하는 과정을 나타내고 있다. Pause가 "보존 후 정지"라면 `create_snapshot()`은 **Sandbox를 멈추지 않은 채 보존점만 남기는** 동작이고, 복원은 `Sandbox.create(snapshot_id=...)`로 새 Sandbox를 만드는 방식이라 하나의 보존점에서 여러 Sandbox를 분기하는 복제 패턴에도 쓸 수 있다. `mode`는 Memory와 Process 상태까지 담는 `full`과 쓰기 Filesystem만 담는 `rootfsOnly` 중 선택하며, Snapshot 저장을 위한 Registry 구성 등 가용성 전제는 Pause와 동일하다.
+
+## 8. Credential Vault
+
+```python {caption="[Code 15] Credential Vault 설정"}
+from opensandbox.models.sandboxes import (
+    CredentialProxyConfig, Credential, InlineCredentialSource,
+    CredentialBinding, CredentialMatch, CredentialAuth,
+)
+
+sandbox = await Sandbox.create(
+    "python:3.11",
+    connection_config=config,
+    network_policy=NetworkPolicy(
+        default_action="deny",
+        egress=[NetworkRule(action="allow", target="api.github.com")],
+    ),
+    credential_proxy=CredentialProxyConfig(enabled=True),  # Transparent MITM injection
+)
+
+# Write the real token to the sidecar vault — the sandbox never sees it
+await sandbox.credential_vault.create(
+    credentials=[Credential(
+        name="github-token",
+        source=InlineCredentialSource(type="inline", value="ghp_realtoken..."),
+    )],
+    bindings=[CredentialBinding(
+        name="github-api",
+        match=CredentialMatch(hosts=["api.github.com"]),
+        auth=CredentialAuth(type="bearer", credential="github-token"),
+    )],
+)
+```
+
+[Code 15]는 진짜 Credential을 Sandbox에 넣지 않고 외부 API 인증을 처리하는 Credential Vault 설정 과정을 나타내고 있다. 진짜 비밀은 Egress Sidecar의 Vault에만 기록되고 Sandbox 내부는 가짜 또는 빈 값으로 동작하며, 허용된 HTTPS 요청이 Binding의 `match`(Host, Method, Path)에 일치하면 Sidecar가 투명 MITM으로 나가는 요청에 인증 Header를 주입한다. Prompt Injection으로 생성된 Code가 환경변수나 Filesystem을 뒤져도 유출할 비밀 자체가 Sandbox 안에 없다.
+
+`auth.type`은 `bearer`, `basic`, `apiKey`, `customHeaders`, `passthrough`를 지원하고, 비밀을 Inline 대신 외부 Exchange Endpoint에서 동적으로 받아오는 Source도 선언할 수 있다. Vault 조회 API는 비밀 값이 제거된 Metadata만 반환한다. 전제 조건으로 Server의 `[egress] mode = "dns+nft"`, Default-Deny Egress Policy에 Binding 대상 Host의 Allow Rule, 그리고 생성 요청의 `credential_proxy` 활성화가 모두 필요하다.
+
+## 9. 진단과 관측
+
+```python {caption="[Code 16] 진단 정보와 Metrics 조회"}
+# Current resource usage (CPU, memory, I/O)
+metrics = await sandbox.get_metrics()
+
+# Diagnostic logs and events by scope
+logs = await sandbox.get_diagnostic_logs(scope="all")        # container, lifecycle, all
+events = await sandbox.get_diagnostic_events(scope="lifecycle")  # runtime, lifecycle, all
+
+# Attach operational metadata — set a key to None to remove it
+info = await sandbox.patch_metadata({"team": "sre", "ticket": None})
+```
+
+[Code 16]은 실행 중인 Sandbox의 상태를 조회하고 운영 Metadata를 관리하는 과정을 나타내고 있다. `get_metrics()`는 CPU, Memory, I/O 사용량을, `get_diagnostic_logs()`와 `get_diagnostic_events()`는 Scope 단위의 진단 Log와 Event를 반환해서 "Sandbox가 왜 안 뜨는가, 무엇을 하고 있는가"를 Client에서 직접 확인할 수 있다. `patch_metadata()`는 운영 Label을 Sandbox에 붙이는 용도이며 값에 `None`을 주면 해당 Key가 제거된다. Sandbox 목록과 필터 조회는 `SandboxManager`를 통해서 제공된다.
+
+## 10. Sync API
+
+```python {caption="[Code 17] Sync API 기본 Lifecycle"}
 from opensandbox import SandboxSync
 from opensandbox.config import ConnectionConfigSync
 
@@ -352,7 +432,7 @@ finally:
     sandbox.destroy()
 ```
 
-```python {caption="[Code 14] Sync API Volume 기반 상태 보존"}
+```python {caption="[Code 18] Sync API Volume 기반 상태 보존"}
 sandbox = SandboxSync.create(
     "python:3.11",
     connection_config=config,
@@ -369,9 +449,9 @@ finally:
 sandbox = SandboxSync.connect(sandbox_id, connection_config=config)
 ```
 
-[Code 13]은 [Code 1]과 동일한 기본 Lifecycle을, [Code 14]는 Volume 기반 상태 보존을 Sync API로 이용하는 과정을 나타내고 있다. Script, Jupyter Notebook, 또는 Async Runtime이 없는 환경에서는 Sync API를 이용한다. Async API와 Method 구성이 동일하며, `Sandbox` 대신 `SandboxSync`를, `ConnectionConfig` 대신 `ConnectionConfigSync`를 이용하고 `await`/`async` 키워드만 제거하면 된다. Volume 선언은 [Code 8]과 동일하게 재사용할 수 있다.
+[Code 17]은 [Code 1]과 동일한 기본 Lifecycle을, [Code 18]은 Volume 기반 상태 보존을 Sync API로 이용하는 과정을 나타내고 있다. Script, Jupyter Notebook, 또는 Async Runtime이 없는 환경에서는 Sync API를 이용한다. Async API와 Method 구성이 동일하며, `Sandbox` 대신 `SandboxSync`를, `ConnectionConfig` 대신 `ConnectionConfigSync`를 이용하고 `await`/`async` 키워드만 제거하면 된다. Volume 선언은 [Code 8]과 동일하게 재사용할 수 있다.
 
-## 9. 참조
+## 11. 참조
 
 * OpenSandbox Python SDK: [https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/sdks/python.md](https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/sdks/python.md)
 * OpenSandbox PVC Volume Mount Example: [https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/examples/kubernetes-pvc-volume-mount.md](https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/examples/kubernetes-pvc-volume-mount.md)

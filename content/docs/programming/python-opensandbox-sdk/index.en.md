@@ -279,7 +279,7 @@ print(signed.endpoint, signed.headers)
 
 [Code 10] shows starting an HTTP server inside the sandbox and obtaining an externally reachable endpoint. When serving an HTTP server inside the sandbox, such as Jupyter or a preview server, `get_endpoint()` returns the access address for the port. Depending on the server's ingress configuration, the returned address either connects directly to the sandbox or goes through the ingress gateway, and `headers` carries the headers required to access the endpoint. Typically it contains the `OpenSandbox-Ingress-To` header — route information for the ingress gateway to find the target sandbox and port to forward the request to — and it must be sent with every request. It is empty in configurations that do not need it.
 
-When Secure Access is enabled on the server, `get_signed_endpoint()` returns a signed endpoint valid only until the given time, which fits temporary URLs for sharing results externally. In this case, `headers` additionally carries the `OpenSandbox-Secure-Access` header, a per-sandbox access token, and the gateway rejects requests with a missing or mismatched token.
+When Secure Access is enabled on the server, `get_signed_endpoint()` returns a signed endpoint valid only until the given time, which fits temporary URLs for sharing results externally. In this case, `headers` additionally carries the `OpenSandbox-Secure-Access` header, a per-sandbox access token, and the gateway rejects requests with a missing or mismatched token. Besides the Ingress Gateway, there is also a path through the Server itself: setting `use_server_proxy=True` on `ConnectionConfig` returns an address that goes through the Server's proxy API.
 
 ## 6. Egress Restriction
 
@@ -306,9 +306,24 @@ sandbox = await Sandbox.create(
 
 Rules are divided by the `target` value into **domain-based** (FQDNs, wildcard domains) and **IP-based** (IPs, CIDRs) rules, and since the two kinds are enforced by different components in different ways, their constraints differ as well. Domain rules are evaluated by the egress sidecar's DNS proxy at domain lookup time, where no port dimension exists, so combining them with `ports` is rejected with a validation error. IP/CIDR rules, on the other hand, are enforced by nftables at the packet level, so `ports` can restrict TCP destination ports — but they are actually applied only with the `[egress] mode = "dns+nft"` setting, which activates nftables alongside the DNS proxy. Beware that with the default `[egress] mode = "dns"` setting, IP/CIDR rules are not rejected but silently ignored.
 
+```python {caption="[Code 12] Changing Egress Rules at Runtime"}
+# Inspect the currently applied policy
+policy = await sandbox.get_egress_policy()
+
+# Add rules while the sandbox is running
+await sandbox.patch_egress_rules([
+    NetworkRule(action="allow", target="api.github.com"),
+])
+
+# Remove rules by target
+await sandbox.delete_egress_rules(["api.github.com"])
+```
+
+[Code 12] shows inspecting and changing the egress rules of a running sandbox. The egress policy is not fixed at creation time — `patch_egress_rules()` adds rules and `delete_egress_rules()` removes them by `target`. This fits an interactive approval pattern that starts from a minimal allowlist and gradually opens destinations the user approves.
+
 ## 7. Pause/Resume
 
-```python {caption="[Code 12] Requesting Pause/Resume and Checking State"}
+```python {caption="[Code 13] Requesting Pause/Resume and Checking State"}
 # Asynchronous request — does not become Paused immediately
 await sandbox.pause()
 
@@ -322,7 +337,7 @@ while True:
 sandbox = await Sandbox.resume(sandbox.id, connection_config=config)
 ```
 
-[Code 12] shows requesting a pause, checking the state transition, and then resuming. Pause transitions a sandbox into an idle state to release its compute resources, and resume brings the paused sandbox back with the same `sandboxId`. Since `pause()` is an asynchronous request, the sandbox does not become Paused immediately, and the transition must be checked through `get_info()`.
+[Code 13] shows requesting a pause, checking the state transition, and then resuming. Pause transitions a sandbox into an idle state to release its compute resources, and resume brings the paused sandbox back with the same `sandboxId`. Since `pause()` is an asynchronous request, the sandbox does not become Paused immediately, and the transition must be checked through `get_info()`.
 
 The SDK's `pause()` / `resume()` are provided as the same API, but the actual behavior and availability depend on how the server is configured to run sandboxes. How a sandbox runs is determined by server configuration — the workload provider (batchsandbox, agent-sandbox), the container runtime (runc, gVisor), and whether Fast Sandbox is used — and the client cannot tell the difference from the API call alone. Client code using `pause()` must therefore be aware of the semantic differences per server configuration. The behavior per server configuration is as follows.
 
@@ -333,9 +348,74 @@ The SDK's `pause()` / `resume()` are provided as the same API, but the actual be
 | agent-sandbox | runc | Removes only the pod, preserving only PVC data | No registry required |
 | Fast Sandbox | Firecracker MicroVM | Preserves memory as well | Automatic pause/wake without explicit calls via `IdlePolicy` (Fast Sandbox only) |
 
-## 8. Sync API
+```python {caption="[Code 14] Creating and Restoring an Explicit Snapshot"}
+# Persist a snapshot while the sandbox keeps running
+snapshot = await sandbox.create_snapshot(name="before-upgrade", mode="full")
 
-```python {caption="[Code 13] Sync API Basic Lifecycle"}
+# Later: create a new sandbox restored from the snapshot
+restored = await Sandbox.create(
+    snapshot_id=snapshot.id,
+    connection_config=config,
+)
+```
+
+[Code 14] shows explicitly creating a snapshot of a running sandbox and restoring a new sandbox from it. While pause is "preserve then stop", `create_snapshot()` **leaves a preservation point without stopping the sandbox**, and restoration creates a new sandbox with `Sandbox.create(snapshot_id=...)` — so one preservation point can also fork multiple sandboxes as a cloning pattern. `mode` selects between `full`, which also captures memory and process state, and `rootfsOnly`, which keeps only the writable filesystem; availability prerequisites such as the registry setup for snapshot storage are the same as for pause.
+
+## 8. Credential Vault
+
+```python {caption="[Code 15] Configuring the Credential Vault"}
+from opensandbox.models.sandboxes import (
+    CredentialProxyConfig, Credential, InlineCredentialSource,
+    CredentialBinding, CredentialMatch, CredentialAuth,
+)
+
+sandbox = await Sandbox.create(
+    "python:3.11",
+    connection_config=config,
+    network_policy=NetworkPolicy(
+        default_action="deny",
+        egress=[NetworkRule(action="allow", target="api.github.com")],
+    ),
+    credential_proxy=CredentialProxyConfig(enabled=True),  # Transparent MITM injection
+)
+
+# Write the real token to the sidecar vault — the sandbox never sees it
+await sandbox.credential_vault.create(
+    credentials=[Credential(
+        name="github-token",
+        source=InlineCredentialSource(type="inline", value="ghp_realtoken..."),
+    )],
+    bindings=[CredentialBinding(
+        name="github-api",
+        match=CredentialMatch(hosts=["api.github.com"]),
+        auth=CredentialAuth(type="bearer", credential="github-token"),
+    )],
+)
+```
+
+[Code 15] shows configuring the Credential Vault, which handles external API authentication without putting real credentials into the sandbox. The real secret is written only to the egress sidecar's vault while the sandbox runs with fake or empty values, and when an allowed HTTPS request matches a binding's `match` (host, method, path), the sidecar injects the authentication header into the outgoing request via transparent MITM. Even if code produced by prompt injection scans environment variables or the filesystem, there is no secret inside the sandbox to exfiltrate.
+
+`auth.type` supports `bearer`, `basic`, `apiKey`, `customHeaders`, and `passthrough`, and a source that resolves the secret dynamically from an external exchange endpoint can be declared instead of inline material. The vault query APIs return only metadata with secret values redacted. The prerequisites are the server's `[egress] mode = "dns+nft"`, a default-deny egress policy with allow rules for the bound hosts, and `credential_proxy` enabled in the creation request.
+
+## 9. Diagnostics and Observability
+
+```python {caption="[Code 16] Querying Diagnostics and Metrics"}
+# Current resource usage (CPU, memory, I/O)
+metrics = await sandbox.get_metrics()
+
+# Diagnostic logs and events by scope
+logs = await sandbox.get_diagnostic_logs(scope="all")        # container, lifecycle, all
+events = await sandbox.get_diagnostic_events(scope="lifecycle")  # runtime, lifecycle, all
+
+# Attach operational metadata — set a key to None to remove it
+info = await sandbox.patch_metadata({"team": "sre", "ticket": None})
+```
+
+[Code 16] shows querying the state of a running sandbox and managing operational metadata. `get_metrics()` returns CPU, memory, and I/O usage, and `get_diagnostic_logs()` and `get_diagnostic_events()` return scoped diagnostic logs and events, so "why is this sandbox not coming up, what is it doing" can be checked directly from the client. `patch_metadata()` attaches operational labels to the sandbox, and setting a value to `None` removes that key. Listing and filtering sandboxes is provided through `SandboxManager`.
+
+## 10. Sync API
+
+```python {caption="[Code 17] Sync API Basic Lifecycle"}
 from opensandbox import SandboxSync
 from opensandbox.config import ConnectionConfigSync
 
@@ -352,7 +432,7 @@ finally:
     sandbox.destroy()
 ```
 
-```python {caption="[Code 14] Volume-Based State Preservation with the Sync API"}
+```python {caption="[Code 18] Volume-Based State Preservation with the Sync API"}
 sandbox = SandboxSync.create(
     "python:3.11",
     connection_config=config,
@@ -369,9 +449,9 @@ finally:
 sandbox = SandboxSync.connect(sandbox_id, connection_config=config)
 ```
 
-[Code 13] shows the same basic lifecycle as [Code 1], and [Code 14] shows volume-based state preservation, both using the sync API. In scripts, Jupyter notebooks, or environments without an async runtime, use the sync API. The method surface is identical to the async API — use `SandboxSync` instead of `Sandbox` and `ConnectionConfigSync` instead of `ConnectionConfig`, and remove the `await`/`async` keywords. The volume declaration can be reused as-is from [Code 8].
+[Code 17] shows the same basic lifecycle as [Code 1], and [Code 18] shows volume-based state preservation, both using the sync API. In scripts, Jupyter notebooks, or environments without an async runtime, use the sync API. The method surface is identical to the async API — use `SandboxSync` instead of `Sandbox` and `ConnectionConfigSync` instead of `ConnectionConfig`, and remove the `await`/`async` keywords. The volume declaration can be reused as-is from [Code 8].
 
-## 9. References
+## 11. References
 
 * OpenSandbox Python SDK: [https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/sdks/python.md](https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/sdks/python.md)
 * OpenSandbox PVC Volume Mount Example: [https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/examples/kubernetes-pvc-volume-mount.md](https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/examples/kubernetes-pvc-volume-mount.md)
