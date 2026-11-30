@@ -72,14 +72,43 @@ spec:
 2. **argocd-env-charts** `charts/opensandbox/values-template.yaml`:
    - configToml의 `batchsandbox_template_file`을 새 Mount 경로로 변경
    - `server.batchsandboxTemplate`에 위 하드닝 Template 선언
-3. **Istio 측** (Egress 집행 전환 시):
+3. **Istio 측**:
    - Sandbox Namespace Sidecar 주입 + `holdApplicationUntilProxyStarts: true`
      (기동 전 틈새 완화)
-   - `outboundTrafficPolicy: REGISTRY_ONLY` + ServiceEntry Allowlist (k8s CR로 가시화)
-   - OpenSandbox egress와 중복 방지: Istio 사용 시 생성 요청에 `networkPolicy` 미선언
-     (egress sidecar/nftables와 iptables 충돌 방지)
+   - Mesh가 기본인 환경이므로 아래 "공존 구성" 레시피로 OpenSandbox egress와 병행
+   - OpenSandbox egress를 쓰지 않는 경우에만: `outboundTrafficPolicy: REGISTRY_ONLY` +
+     ServiceEntry Allowlist로 Istio 단독 집행 (생성 요청에 `networkPolicy` 미선언)
 4. **검증**: kyverno validate 정책으로 Sandbox Namespace Pod의 caps drop을
    감사(audit)하면 Template 우회/누락을 k8s Level에서 상시 확인 가능
+
+## Istio Sidecar와 OpenSandbox Egress 공존 구성 (범위 분할)
+
+같은 Pod 안에서 두 집행자가 같은 트래픽을 보면 충돌한다
+(Istio REDIRECT가 목적지를 127.0.0.1로 바꿔 OpenSandbox IP Rule 무의미화,
+Envoy발 연결이 Default-Deny에 차단, DNS Redirect 경합).
+따라서 **한 트래픽을 한 집행자만 보도록 범위를 나눈다**.
+
+```yaml
+# BatchSandbox Template의 Pod annotation (Platform 소유)
+traffic.sidecar.istio.io/includeOutboundIPRanges: "<Service CIDR>,<Pod CIDR>"
+```
+
+- **내부 트래픽** (Cluster CIDR): Envoy 경유 → mTLS, Mesh 관측, AuthorizationPolicy 유지
+- **외부 트래픽**: Redirect 없이 직행 → OpenSandbox nftables가 원래 목적지를 그대로 보고
+  Domain/IP Allowlist 집행 (Sandbox 단위 동적 정책 유지)
+- **Istio DNS Capture는 off 유지** (기본값) → OpenSandbox DNS Proxy가 53번 단독 소유
+
+역할 분담: Istio = 내부 mTLS/관측/내부 인가, OpenSandbox = 외부 Egress Allowlist.
+Caps Hardening(위 1차 세트)은 두 집행자 모두 Pod 안이므로 공존 구성에서도 동일하게 전제.
+
+추가 요구사항:
+
+1. **Envoy발 내부 연결 허용**: 내부행 트래픽은 Envoy(UID 1337)가 새로 맺는 연결이라
+   OpenSandbox Default-Deny에 걸린다. Platform Backend가 SDK 생성 요청을 감쌀 때
+   `networkPolicy`에 Cluster CIDR allow rule을 항상 주입해서 해결.
+   내부 접근 제어는 Istio AuthorizationPolicy가 담당하므로 역할 중복 없음.
+2. **실측 검증 필수** (업스트림 미테스트 조합): ① 내부 mTLS 호출 정상,
+   ② 외부 Allowlist 통과/차단 정상, ③ Sidecar 재시작 후 iptables/nftables 규칙 생존.
 
 ## 한계와 후속 후보
 
