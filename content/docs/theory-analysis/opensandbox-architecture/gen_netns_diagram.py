@@ -90,7 +90,7 @@ d.arrow([(260, 490), (260, 540)], both=True, label="veth pair", lx=310, ly=515)
 
 # egress proxy in pod netns
 d.box(560, 440, 280, 110, ["Egress / CV Proxy", "(OpenSandbox Sidecar)", "검사, MITM Header 주입"])
-d.arrow([(360, 570), (700, 570), (700, 550)], label="FORWARD 경로 — Istio OUTPUT Redirect 비적용", lx=600, ly=592)
+d.arrow([(360, 570), (700, 570), (700, 550)], label="FORWARD 경로 — Istio 미경유 (excludeInterfaces: veth1 전제)", lx=615, ly=592)
 
 # istio envoy in pod netns
 d.box(560, 170, 280, 110, ["Istio Envoy", "(Sidecar)", "OUTPUT Redirect로 캡처"])
