@@ -143,13 +143,23 @@ UID 1337 우회 논의가 통째로 불필요해진다.
 
 ### 현재 상태와 구현 지점
 
-* execd Isolated Session은 이미 bwrap으로 PID/UTS/IPC/cgroup(+User) Namespace 격리를
-  제공하지만, 네트워크는 `ShareNet`(Pod netns 공유) 또는 `--unshare-net`(Loopback만,
-  연결 없음) 두 모드뿐 — "Proxy 경유 연결"이라는 중간 모드가 없다.
+* 일반 실행 경로(`commands.run`, Code 실행, Bash Session)는 격리 없이 프로세스를
+  execd의 자식으로 Pod netns에서 직접 spawn한다 — bwrap 격리는 별도 opt-in API인
+  Isolated Session 전용이다.
+* Isolated Session도 bwrap으로 PID/UTS/IPC/cgroup(+User) Namespace는 격리하지만,
+  네트워크는 `ShareNet`(Pod netns 공유) 또는 `--unshare-net`(Loopback만, 연결 없음)
+  두 모드뿐 — "Proxy 경유 연결"이라는 중간 모드가 없다.
 * 제안 = execd에 **Proxied Network 모드** 추가: inner netns + veth 생성, Egress
   Sidecar가 veth의 Pod netns 측 수신점이 되는 구조. Pod 내 Container별 netns 지정은
   k8s가 지원하지 않으므로 PID 1인 execd만이 구현 가능한 지점이다. 선례:
   slirp4netns/pasta(rootless Podman), gVisor netstack.
+* 적용 범위: Isolated Session에 모드를 추가하는 것으로는 부족하고, Sandbox 용도에서는
+  일반 실행 경로도 이 모드를 기본으로 타야 한다 — 모든 User Code가 경계 안쪽에서
+  실행되어야 의미가 있다.
+* 옵션 네이밍 제안: isolation 설정의 네트워크를 enum으로 확장 —
+  `network = "shared" | "none" | "proxied"`. 기존 `ShareNet=true/false`가 각각
+  `shared`/`none`으로 매핑되어 하위호환이 자연스럽고, `proxied`는 "모든 트래픽이
+  Proxy를 경유한다"는 정책 의미를 전달한다 (Podman network mode 명명과 같은 결).
 
 ### 배치 원칙: 집행 요소는 경계의 반대편에
 
