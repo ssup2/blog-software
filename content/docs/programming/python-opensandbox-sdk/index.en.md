@@ -401,7 +401,7 @@ await sandbox.credential_vault.create(
 
 A credential's `source.type` decides where the secret value comes from. `inline` in [Code 15] stores the value carried in the request directly in the vault, while `exchange` specifies an external endpoint instead of a value so the sidecar resolves the secret dynamically at request time. Either way, the vault query APIs return only metadata with secret values redacted.
 
-A binding's `auth.type` is a separate field from `source.type`, and it decides in what form the credential is injected into a request that matches the binding.
+A binding's `auth.type` is a separate field from `source.type`. While `source.type` decides where the secret value comes from, `auth.type` decides in what form the sidecar injects the credential into an outgoing request from the sandbox once it matches the binding's `match`.
 
 * `bearer` : Injects an `Authorization: Bearer <value>` header.
 * `basic` : Injects an `Authorization: Basic <value>` header. The credential value must already be base64-encoded `username:password`.

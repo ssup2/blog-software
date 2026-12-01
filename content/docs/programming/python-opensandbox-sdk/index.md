@@ -401,7 +401,7 @@ await sandbox.credential_vault.create(
 
 Credential의 `source.type`은 Secret 값을 어디서 가져올지 결정한다. [Code 15]의 `inline`은 요청에 담은 값을 그대로 Vault에 저장하는 방식이고, `exchange`는 값 대신 외부 Endpoint를 지정해서 Sidecar가 요청 시점마다 Secret을 동적으로 받아오는 방식이다. 어느 방식이든 Vault 조회 API는 Secret 값이 제거된 Metadata만 반환한다.
 
-Binding의 `auth.type`은 `source.type`과는 별개의 필드로, 일치한 요청에 Credential을 어떤 형태로 주입할지 결정한다.
+Binding의 `auth.type`은 `source.type`과는 별개의 필드다. `source.type`이 Secret 값을 어디서 가져올지 결정한다면, `auth.type`은 Sandbox에서 나가는 요청이 Binding의 `match`에 일치했을 때 Sidecar가 그 요청에 Credential을 어떤 형태로 주입할지 결정한다.
 
 * `bearer` : `Authorization: Bearer <값>` Header를 주입한다.
 * `basic` : `Authorization: Basic <값>` Header를 주입한다. Credential 값은 base64로 인코딩된 `username:password`여야 한다.
