@@ -11,6 +11,18 @@ HAMi 자체(이기종 AI 가속기 가상화 Middleware)에 포커스를 두고 
 
 ## 문서 구성 및 상태
 
+- **2026-12-06 ConfigMap을 구조에 반영** (사용자 요청, KR/EN 동시): 사용자가 Figure 1에 ConfigMap 3종(`hami-scheduler`,
+  `hami-scheduler-device`, `hami-device-plugin`)과 Config 경로(범례 추가)를 그려 넣음(images.pptx 갱신). 이에 맞춰 ① 개요 구성 요소
+  목록의 격리 계층 bullet 뒤에 **Config** bullet 신설 — ConfigMap 3종의 역할을 하위 개조식으로 요약(scheduler=KubeSchedulerConfiguration,
+  scheduler-device=Resource 이름+Accelerator별 설정·Extender/Device Plugin 공용, device-plugin=nodeconfig Node별 override)
+  ② [Shell 1]을 "HAMi ConfigMap 설정 확인"으로 확장 — hami-scheduler(apiVersion/kind만+`...`), 기존 device-config 실측,
+  hami-device-plugin(`{"nodeconfig": [...]}` 골격) 3개 명령 ③ 1.1 등록 단계를 8단계로 재작성 — 기존 1단계를 "ConfigMap에서 설정
+  읽기"(1)와 "Accelerator 탐색"(2)으로 분리(사용자의 새 등록 그림 8단계와 대응). 소비 관계 실측 근거(alpha-kr-dev): kube-scheduler
+  Container가 hami-scheduler CM을 `--config`로, Extender가 scheduler-device CM을 `--device-config-file`로, Device Plugin DaemonSet이
+  scheduler-device CM과 device-plugin CM을 함께 Mount. hami-device-plugin CM 출력 골격도 alpha-kr-dev 실측에서 발췌(내부 nodegroup
+  Label이 담긴 nodeconfig 항목은 `...`로 생략, Test Node 재실측 권장). 등록 그림은 처음에 hami-device-allocation.png로 잘못 내보내져
+  git checkout으로 복구 후 hami-device-registration.png로 재교체(8단계, ConfigMap 박스 라벨도 `hami-scheduler-device`로 정정됨).
+  그림에는 대표로 `hami-scheduler-device` ConfigMap만 그려져 있고 본문 1단계는 `hami-device-plugin` ConfigMap도 함께 언급(허용된 차이).
 - **2026-12-06 [Shell 2] webhook YAML에 주석 추가** (사용자 요청, KR/EN 동시): `hami-webhook` YAML의 `service`(요청 전달 경로),
   `rules`(CREATE/UPDATE 대상), `namespaceSelector`/`objectSelector`(ignore Label 제외), `failurePolicy`(미응답 시 그대로 생성) 줄에
   [Shell 3] 스타일의 영문 주석을 붙임. `sideEffects`는 주석 없이 둠.

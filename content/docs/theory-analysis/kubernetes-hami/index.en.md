@@ -29,6 +29,10 @@ However, since the Device Plugin specification only allows limited information s
   * **Library-level Isolation** : The isolation Library injected into the Container intercepts Accelerator API calls in user space and limits Memory allocation and Core usage. Since the limit is applied at API call time, Memory size and Core utilization can be specified as arbitrary values. The isolation Library is installed on the Node through the **Copy** in [Figure 1] when HAMi Device Plugin starts, and is delivered to the Container through the **Bind Mount** in [Figure 1] when an Accelerator is allocated to a Pod.
   * **Driver-level Isolation** : While the hardware itself is shared, the Accelerator Driver tracks and enforces the Memory quota and Core utilization of each Pod. Since the Driver, not the Application, enforces the limits, no separate Library injection is needed, and multiple Instances with quotas can run on one physical Accelerator.
   * **Hardware-level Isolation** : The hardware itself is physically partitioned, creating virtual Accelerators in which each Partition has independent Memory and Cores. The possible configurations are limited to the set of Templates (fixed Memory and Core combinations) predefined by the vendor for each Chip, and one of these Templates is allocated to a Pod. The isolation is the most reliable, but partitioning finer than the Templates is not possible.
+* **Config** : HAMi's settings are managed in three ConfigMaps, and as in the **Config** paths of [Figure 1], each Component is connected to the ConfigMaps it refers to. Each ConfigMap contains the following settings.
+  * **`hami-scheduler` ConfigMap** : Contains the KubeSchedulerConfiguration used by the kube-scheduler inside HAMi Scheduler. The endpoint of the Scheduler Extender that kube-scheduler calls and the Accelerator Resources managed by the Scheduler Extender are defined in this setting.
+  * **`hami-scheduler-device` ConfigMap** : Contains per-Accelerator settings such as the per-Accelerator Resource names and the split count. Since the Scheduler Extender and HAMi Device Plugin refer to it together, the Resource names that the Scheduler Extender recognizes in Pod requests and the Resource names that HAMi Device Plugin registers with kubelet are unified by this setting.
+  * **`hami-device-plugin` ConfigMap** : Contains the per-Node settings of HAMi Device Plugin. A set of Nodes is selected by Node name or Node Label, and settings different from the common settings can be applied only to the selected Nodes.
 * **Monitoring** : As in the **Metrics** path of [Figure 1], HAMi Scheduler provides the per-Accelerator and per-Pod allocation history on the `9395` Port, and the `vgpu-monitor` Container of HAMi Device Plugin provides the GPU state and the actual GPU usage of each Container on the `9394` Port, as Prometheus Metrics. Since the `vgpu-monitor` Container is included only in the HAMi Device Plugin for NVIDIA GPU, the actual usage Metrics are provided only for NVIDIA GPU.
 
 The Node in [Figure 1] has 2 physical Accelerators, and the split count (`deviceSplitCount`) in the HAMi settings is set to 2. The split count is the maximum number of Containers that can be allocated one physical Accelerator at the same time, and in [Figure 1], one physical Accelerator can be shared by up to 2 Containers. Due to a constraint of the Device Plugin specification, 4 Accelerators, the number of physical Accelerators multiplied by the split count, are registered in the Allocatable/Capacity of the Node. Also, Pod A requests 2 Accelerators with 80% Core utilization and Memory, and Pod B requests 1 Accelerator with 20% Core utilization and Memory, so Accelerator 1 is shared by Pod A and Pod B.
@@ -63,7 +67,12 @@ HAMi Scheduler operates based on the per-Accelerator Resource names defined in t
 
 When a vendor Device Plugin is used, the vendor Plugin is responsible for both Device selection and isolation, so HAMi is involved only in Scheduling. Most isolation layers are at the Driver level handled by the Accelerator Driver, and some also use vendor Library injection (Library level) or Hardware partitioning (Hardware level). In this case, the value HAMi provides is limited to specifying Scheduling policies based on Pod Annotations and operating multiple vendors with one Scheduler, and the core value of HAMi appears when the HAMi Protocol is used.
 
-```shell {caption="[Shell 1] Checking the hami-scheduler-device ConfigMap"}
+```shell {caption="[Shell 1] Checking the HAMi ConfigMap settings"}
+$ kubectl -n kube-system get configmap hami-scheduler -o jsonpath='{.data.config\.yaml}'
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+...
+
 $ kubectl -n kube-system get configmap hami-scheduler-device -o jsonpath='{.data.device-config\.yaml}'
 nvidia:
   resourceCountName: nvidia.com/gpu
@@ -86,9 +95,16 @@ hygon:
   resourceCoreName: hygon.com/hcucores
   memoryFactor: 1
 ...
+
+$ kubectl -n kube-system get configmap hami-device-plugin -o jsonpath='{.data.config\.json}'
+{
+  "nodeconfig": [
+    ...
+  ]
+}
 ```
 
-[Shell 1] shows the per-Accelerator Resource name settings defined in the `hami-scheduler-device` ConfigMap. Under each Accelerator Section (`nvidia`, `cambricon`, `hygon`, etc.), the count, Memory, and Core Resource names are defined, and this setting unifies the Resource names that HAMi Device Plugin registers with kubelet and the Resource names that the Scheduler Extender recognizes in Pod requests. In addition to Resource names, each Section also contains per-Accelerator settings such as the split count, and the setting items differ for each Accelerator.
+[Shell 1] shows the settings of the three HAMi ConfigMaps. In the `hami-scheduler-device` ConfigMap, the count, Memory, and Core Resource names are defined under each Accelerator Section (`nvidia`, `cambricon`, `hygon`, etc.), and this setting unifies the Resource names that HAMi Device Plugin registers with kubelet and the Resource names that the Scheduler Extender recognizes in Pod requests. In addition to Resource names, each Section also contains per-Accelerator settings such as the split count, and the setting items differ for each Accelerator. The `nodeconfig` of the `hami-device-plugin` ConfigMap contains a list of per-Node settings, which take precedence over the settings of the `hami-scheduler-device` ConfigMap on the selected Nodes.
 
 ### 1.1. Accelerator Registration
 
@@ -96,13 +112,14 @@ hygon:
 
 Accelerator registration is performed by HAMi Device Plugin, which, due to a constraint of the Device Plugin specification, inflates the physical Accelerators on the Node by the split count and registers them with Kubernetes. [Figure 2] shows the Accelerator registration process.
 
-1. HAMi Device Plugin starts running on the Accelerator Node through the `hami-device-plugin` DaemonSet, reads per-Accelerator settings such as the split count (`deviceSplitCount`), and discovers the Node's Accelerators to obtain their UUID, Memory size, Core count, and Type.
-2. HAMi Device Plugin creates its own Unix Domain Socket in the `/var/lib/kubelet/device-plugins/` Directory and starts the gRPC Server. The Socket file name differs for each Device Plugin, and NVIDIA GPU uses `nvidia-gpu.sock`.
-3. HAMi Device Plugin sends a `Register()` gRPC request through kubelet's Unix Domain Socket (`/var/lib/kubelet/device-plugins/kubelet.sock`) to register the Plugin itself with kubelet. The request includes the Resource name and the Socket file name created in step 2.
-4. After registration, HAMi Device Plugin starts checking the Health state of the Accelerators. When it detects a failure, it sends the items inflated from that physical Accelerator back to kubelet in the `Unhealthy` state, and also updates the `health` value of the Node Annotation so that the Accelerator is excluded from allocation candidates.
-5. kubelet sends a `ListAndWatch()` gRPC request to HAMi Device Plugin through the received Socket and receives the Accelerator list. At this time, HAMi Device Plugin inflates the list by creating as many Device IDs as the split count (`deviceSplitCount`) for each physical Accelerator. This is because kubelet allocates one Device ID to only one Container at a time, so sharing one physical Accelerator among up to the split count of Containers requires that many distinct Device IDs.
-6. kubelet reflects the received Accelerator count in the Node's Allocatable/Capacity through kube-apiserver.
-7. Separately from the Device Plugin specification, HAMi Device Plugin records the detailed information of the physical Accelerators in the `hami.io/node-[accelerator]-register` Node Annotation.
+1. HAMi Device Plugin starts running on the Accelerator Node through the `hami-device-plugin` DaemonSet, and reads per-Accelerator settings such as the split count (`deviceSplitCount`) and per-Node settings from the `hami-scheduler-device` ConfigMap and the `hami-device-plugin` ConfigMap.
+2. HAMi Device Plugin discovers the Node's Accelerators to obtain their UUID, Memory size, Core count, and Type.
+3. HAMi Device Plugin creates its own Unix Domain Socket in the `/var/lib/kubelet/device-plugins/` Directory and starts the gRPC Server. The Socket file name differs for each Device Plugin, and NVIDIA GPU uses `nvidia-gpu.sock`.
+4. HAMi Device Plugin sends a `Register()` gRPC request through kubelet's Unix Domain Socket (`/var/lib/kubelet/device-plugins/kubelet.sock`) to register the Plugin itself with kubelet. The request includes the Resource name and the Socket file name created in step 3.
+5. After registration, HAMi Device Plugin starts checking the Health state of the Accelerators. When it detects a failure, it sends the items inflated from that physical Accelerator back to kubelet in the `Unhealthy` state, and also updates the `health` value of the Node Annotation so that the Accelerator is excluded from allocation candidates.
+6. kubelet sends a `ListAndWatch()` gRPC request to HAMi Device Plugin through the received Socket and receives the Accelerator list. At this time, HAMi Device Plugin inflates the list by creating as many Device IDs as the split count (`deviceSplitCount`) for each physical Accelerator. This is because kubelet allocates one Device ID to only one Container at a time, so sharing one physical Accelerator among up to the split count of Containers requires that many distinct Device IDs.
+7. kubelet reflects the received Accelerator count in the Node's Allocatable/Capacity through kube-apiserver.
+8. Separately from the Device Plugin specification, HAMi Device Plugin records the detailed information of the physical Accelerators in the `hami.io/node-[accelerator]-register` Node Annotation.
 
 Since the kubelet Device Plugin specification can only deliver limited information such as the ID and Health state of a Device, detailed information such as the Accelerator's Memory size cannot be delivered through the Device Plugin specification. That is, only the Accelerator count is registered in the Node's Allocatable, and the Accelerator's Memory size and Core utilization are not. Therefore, HAMi Device Plugin separately records the detailed information in the `hami.io/node-[accelerator]-register` Node Annotation, and the Scheduler Extender later refers to this Annotation to perform Scheduling. Since the Annotation is updated periodically, changes in the Node's Accelerator state are also reflected in the Scheduler Extender.
 

@@ -29,6 +29,10 @@ title: Kubernetes HAMi
   * **Library 수준 격리** : Container에 주입된 격리 Library가 User 공간에서 Accelerator API 호출을 가로채서 Memory 할당과 Core 사용을 제한한다. 제한이 API 호출 시점에 이루어지기 때문에 Memory 크기와 Core 사용률을 임의의 값으로 지정할 수 있다. 격리 Library는 HAMi Device Plugin이 시작될 때 [Figure 1]의 **Copy**를 통해서 Node에 설치되고, Pod에 Accelerator가 할당되면 [Figure 1]의 **Bind Mount**를 통해서 Container에 전달된다.
   * **Driver 수준 격리** : 하드웨어 자체는 공유된 상태에서 Accelerator Driver가 각 Pod의 Memory 할당량과 Core 사용률을 추적하고 강제한다. 제한을 Application이 아니라 Driver가 수행하기 때문에 별도의 Library 주입이 필요하지 않고, 하나의 물리 Accelerator 위에 할당량이 설정된 다수의 Instance를 올릴 수 있다.
   * **Hardware 수준 격리** : 하드웨어 자체가 물리적으로 분할되어 각 Partition이 독립된 Memory와 Core를 갖는 가상 Accelerator가 생성된다. 분할 가능한 구성은 제조사가 Chip마다 미리 정의한 Template (고정된 Memory와 Core 조합) 집합으로 한정되며, Pod에는 이 Template 중 하나가 할당된다. 격리가 가장 확실한 대신 Template보다 세밀한 분할은 불가능하다.
+* **Config** : HAMi의 설정은 세 개의 ConfigMap으로 관리되며, [Figure 1]의 **Config** 경로와 같이 Component마다 참조하는 ConfigMap이 연결되어 있다. 각 ConfigMap에는 다음의 설정이 담긴다.
+  * **`hami-scheduler` ConfigMap** : HAMi Scheduler 내부의 kube-scheduler가 이용하는 KubeSchedulerConfiguration이 담긴다. kube-scheduler가 호출할 Scheduler Extender의 접점과 Scheduler Extender가 관리하는 Accelerator Resource가 이 설정에 정의된다.
+  * **`hami-scheduler-device` ConfigMap** : Accelerator별 Resource 이름과 분할 개수 같은 Accelerator별 설정이 담긴다. Scheduler Extender와 HAMi Device Plugin이 함께 참조하기 때문에, Scheduler Extender가 Pod의 요청에서 인식하는 Resource 이름과 HAMi Device Plugin이 kubelet에 등록하는 Resource 이름이 이 설정으로 통일된다.
+  * **`hami-device-plugin` ConfigMap** : HAMi Device Plugin의 Node별 설정이 담긴다. Node 이름이나 Node Label로 Node 집합을 선택하여, 선택한 Node에만 공통 설정과 다른 설정을 적용할 수 있다.
 * **Monitoring** : [Figure 1]의 **Metrics** 경로와 같이 HAMi Scheduler는 `9395` Port에서 Accelerator별, Pod별 할당 내역을, HAMi Device Plugin의 `vgpu-monitor` Container는 `9394` Port에서 GPU 상태와 Container별 실제 GPU 사용량을 Prometheus Metric으로 제공한다. `vgpu-monitor` Container는 NVIDIA GPU용 HAMi Device Plugin에만 포함되기 때문에 실제 사용량 Metric은 NVIDIA GPU에서만 제공된다.
 
 [Figure 1]의 Node에는 물리 Accelerator가 2개 존재하며, HAMi 설정의 분할 개수 (`deviceSplitCount`) 가 2로 지정되어 있다. 분할 개수는 하나의 물리 Accelerator를 동시에 할당받을 수 있는 Container의 최대 개수이며, [Figure 1]에서는 물리 Accelerator 하나를 최대 2개의 Container가 나눠 쓸 수 있다. 이때 Device Plugin 규격의 제약 때문에 Node의 Allocatable/Capacity에는 물리 Accelerator 개수에 분할 개수를 곱한 4개의 Accelerator가 등록된다. 또한 Pod A는 Accelerator 2개를 Core 사용률과 Memory 80%로, Pod B는 Accelerator 1개를 Core 사용률과 Memory 20%로 요청하여, Accelerator 1은 Pod A와 Pod B가 함께 사용한다.
@@ -63,7 +67,12 @@ HAMi Scheduler는 `hami-scheduler-device` ConfigMap에 정의된 Accelerator별 
 
 제조사 Device Plugin을 쓸 때는 Device 선택과 격리 적용을 모두 벤더 Plugin이 담당하기 때문에, HAMi는 Scheduling에만 관여한다. 격리 계층은 Accelerator Driver가 담당하는 Driver 수준이 다수이며, 일부는 벤더 Library 주입 (Library 수준) 이나 Hardware 분할 (Hardware 수준) 도 함께 쓴다. 이 경우 HAMi가 제공하는 가치는 Pod Annotation 기반의 Scheduling 정책 지정과 여러 벤더를 하나의 Scheduler로 통합 운영하는 수준에 그치며, HAMi의 핵심 가치는 HAMi Protocol을 이용할 때 나타난다.
 
-```shell {caption="[Shell 1] hami-scheduler-device ConfigMap 확인"}
+```shell {caption="[Shell 1] HAMi ConfigMap 설정 확인"}
+$ kubectl -n kube-system get configmap hami-scheduler -o jsonpath='{.data.config\.yaml}'
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+...
+
 $ kubectl -n kube-system get configmap hami-scheduler-device -o jsonpath='{.data.device-config\.yaml}'
 nvidia:
   resourceCountName: nvidia.com/gpu
@@ -86,9 +95,16 @@ hygon:
   resourceCoreName: hygon.com/hcucores
   memoryFactor: 1
 ...
+
+$ kubectl -n kube-system get configmap hami-device-plugin -o jsonpath='{.data.config\.json}'
+{
+  "nodeconfig": [
+    ...
+  ]
+}
 ```
 
-[Shell 1]은 `hami-scheduler-device` ConfigMap에 정의된 Accelerator별 Resource 이름 설정을 나타내고 있다. 각 Accelerator Section (`nvidia`, `cambricon`, `hygon` 등) 아래에 개수, Memory, Core Resource 이름이 정의되며, HAMi Device Plugin이 kubelet에 등록할 Resource 이름과 Scheduler Extender가 Pod의 요청에서 인식할 Resource 이름이 이 설정으로 통일된다. 각 Section에는 Resource 이름 외에도 분할 개수 같은 Accelerator별 설정이 함께 담기며, 설정 항목은 Accelerator마다 다르다.
+[Shell 1]은 세 HAMi ConfigMap의 설정 내용을 나타내고 있다. `hami-scheduler-device` ConfigMap은 각 Accelerator Section (`nvidia`, `cambricon`, `hygon` 등) 아래에 개수, Memory, Core Resource 이름이 정의되며, HAMi Device Plugin이 kubelet에 등록할 Resource 이름과 Scheduler Extender가 Pod의 요청에서 인식할 Resource 이름이 이 설정으로 통일된다. 각 Section에는 Resource 이름 외에도 분할 개수 같은 Accelerator별 설정이 함께 담기며, 설정 항목은 Accelerator마다 다르다. `hami-device-plugin` ConfigMap의 `nodeconfig`에는 Node별 설정 목록이 담기며, 선택된 Node에서는 `hami-scheduler-device` ConfigMap의 설정보다 우선 적용된다.
 
 ### 1.1. Accelerator 등록
 
@@ -96,13 +112,14 @@ hygon:
 
 Accelerator 등록은 HAMi Device Plugin이 수행하며, Device Plugin 규격의 제약 때문에 Node에 존재하는 물리 Accelerator를 분할 개수만큼 부풀려서 Kubernetes에 등록한다. [Figure 2]는 Accelerator 등록 과정을 나타내고 있다.
 
-1. HAMi Device Plugin이 `hami-device-plugin` DaemonSet을 통해서 Accelerator Node에서 동작을 시작하며, 분할 개수 (`deviceSplitCount`) 같은 Accelerator별 설정을 읽고 Node의 Accelerator를 탐색하여 UUID, Memory 크기, Core 개수, Type 정보를 파악한다.
-2. HAMi Device Plugin은 `/var/lib/kubelet/device-plugins/` Directory에 자신의 Unix Domain Socket을 생성하고 gRPC Server를 시작한다. Socket 파일 이름은 Device Plugin마다 다르며, NVIDIA GPU는 `nvidia-gpu.sock`을 이용한다.
-3. HAMi Device Plugin은 kubelet의 Unix Domain Socket (`/var/lib/kubelet/device-plugins/kubelet.sock`) 을 통해서 `Register()` gRPC 요청을 전송하여 Plugin 자신을 kubelet에 등록한다. 요청에는 Resource 이름과 2단계에서 생성한 Socket 파일 이름이 포함된다.
-4. HAMi Device Plugin은 등록 이후 Accelerator의 Health 상태 확인을 시작한다. 장애를 감지하면 해당 물리 Accelerator에서 부풀려진 항목을 `Unhealthy` 상태로 kubelet에 다시 전달하고, Node Annotation의 `health` 값도 갱신하여 해당 Accelerator가 할당 후보에서 제외되도록 한다.
-5. kubelet은 전달받은 Socket을 통해서 HAMi Device Plugin에게 `ListAndWatch()` gRPC 요청을 전송하여 Accelerator 목록을 수신한다. 이때 HAMi Device Plugin은 물리 Accelerator마다 분할 개수 (`deviceSplitCount`) 만큼의 Device ID를 만들어 부풀려서 전달한다. kubelet은 하나의 Device ID를 한 번에 하나의 Container에만 할당하기 때문에, 하나의 물리 Accelerator를 최대 분할 개수의 Container가 공유하려면 그만큼의 서로 다른 Device ID가 필요하기 때문이다.
-6. kubelet은 전달받은 Accelerator 개수를 kube-apiserver를 통해서 Node의 Allocatable/Capacity에 반영한다.
-7. HAMi Device Plugin은 Device Plugin 규격과 별도로 물리 Accelerator의 상세 정보를 `hami.io/node-[accelerator]-register` Node Annotation에 기록한다.
+1. HAMi Device Plugin이 `hami-device-plugin` DaemonSet을 통해서 Accelerator Node에서 동작을 시작하며, `hami-scheduler-device` ConfigMap과 `hami-device-plugin` ConfigMap에서 분할 개수 (`deviceSplitCount`) 같은 Accelerator별 설정과 Node별 설정을 읽는다.
+2. HAMi Device Plugin은 Node의 Accelerator를 탐색하여 UUID, Memory 크기, Core 개수, Type 정보를 파악한다.
+3. HAMi Device Plugin은 `/var/lib/kubelet/device-plugins/` Directory에 자신의 Unix Domain Socket을 생성하고 gRPC Server를 시작한다. Socket 파일 이름은 Device Plugin마다 다르며, NVIDIA GPU는 `nvidia-gpu.sock`을 이용한다.
+4. HAMi Device Plugin은 kubelet의 Unix Domain Socket (`/var/lib/kubelet/device-plugins/kubelet.sock`) 을 통해서 `Register()` gRPC 요청을 전송하여 Plugin 자신을 kubelet에 등록한다. 요청에는 Resource 이름과 3단계에서 생성한 Socket 파일 이름이 포함된다.
+5. HAMi Device Plugin은 등록 이후 Accelerator의 Health 상태 확인을 시작한다. 장애를 감지하면 해당 물리 Accelerator에서 부풀려진 항목을 `Unhealthy` 상태로 kubelet에 다시 전달하고, Node Annotation의 `health` 값도 갱신하여 해당 Accelerator가 할당 후보에서 제외되도록 한다.
+6. kubelet은 전달받은 Socket을 통해서 HAMi Device Plugin에게 `ListAndWatch()` gRPC 요청을 전송하여 Accelerator 목록을 수신한다. 이때 HAMi Device Plugin은 물리 Accelerator마다 분할 개수 (`deviceSplitCount`) 만큼의 Device ID를 만들어 부풀려서 전달한다. kubelet은 하나의 Device ID를 한 번에 하나의 Container에만 할당하기 때문에, 하나의 물리 Accelerator를 최대 분할 개수의 Container가 공유하려면 그만큼의 서로 다른 Device ID가 필요하기 때문이다.
+7. kubelet은 전달받은 Accelerator 개수를 kube-apiserver를 통해서 Node의 Allocatable/Capacity에 반영한다.
+8. HAMi Device Plugin은 Device Plugin 규격과 별도로 물리 Accelerator의 상세 정보를 `hami.io/node-[accelerator]-register` Node Annotation에 기록한다.
 
 kubelet의 Device Plugin 규격은 Device의 ID와 Health 상태 같은 제한된 정보만 전달할 수 있기 때문에, Accelerator의 Memory 크기 같은 상세 정보는 Device Plugin 규격으로는 전달할 수 없다. 즉 Node의 Allocatable에는 Accelerator 개수만 등록되고, Accelerator의 Memory 크기와 Core 사용률은 등록되지 않는다. 따라서 HAMi Device Plugin은 상세 정보를 `hami.io/node-[accelerator]-register` Node Annotation에 별도로 기록하며, 이후 Scheduler Extender가 이 Annotation을 참조하여 Scheduling을 수행한다. Annotation은 주기적으로 갱신되기 때문에 Node의 Accelerator 상태 변화도 Scheduler Extender에 반영된다.
 
