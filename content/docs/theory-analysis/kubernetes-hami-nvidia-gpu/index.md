@@ -120,7 +120,9 @@ metadata:
 | `operatingmode` | Node의 vGPU 동작 모드. `hami-core`, `mig`, `remote` 중 하나 (`hami-core`) |
 {{< /table >}}
 
-[Table 2]는 NVIDIA GPU의 주요 vGPU 설정을 나타내고 있다. Cluster 공통 설정은 `hami-scheduler-device` ConfigMap의 `nvidia` Section에 정의하며, Node 단위의 재정의는 `hami-device-plugin` ConfigMap의 `nodeconfig` 목록에 Node 이름과 함께 정의한다. NVIDIA GPU에서는 물리 GPU 개수 × `deviceSplitCount`개의 `nvidia.com/gpu`가 Node의 Allocatable에 등록된다. `operatingmode`는 Node가 HAMi-core Mode와 MIG Mode 중 어느 방식으로 GPU를 나눌지 결정하며, `remote`는 네트워크를 통해서 다른 Server의 GPU를 이용하는 Mode로 이 글에서는 다루지 않는다. `operatingmode`는 `nodeconfig`에서 Node 이름이나 `nodelabelselector`로 Node 단위로 지정하기 때문에 하나의 Cluster에서 Node마다 다른 Mode를 혼용할 수 있지만, 하나의 Node 안에서 GPU마다 다른 Mode를 지정할 수는 없다. 설정과 Node Label은 HAMi Device Plugin이 시작할 때 읽기 때문에, 변경 후에는 해당 Node의 HAMi Device Plugin을 재시작해야 한다.
+[Table 2]는 NVIDIA GPU의 주요 vGPU 설정을 나타내고 있다. Cluster 공통 설정은 `hami-scheduler-device` ConfigMap의 `nvidia` Section에 정의하며, Node 단위의 재정의는 `hami-device-plugin` ConfigMap의 `nodeconfig` 목록에 Node 이름이나 Node Label과 함께 정의한다. 같은 설정이라도 `nvidia` Section에서는 `deviceSplitCount`처럼 camelCase로, `nodeconfig`에서는 `devicesplitcount`처럼 소문자로 표기된다. NVIDIA GPU에서는 물리 GPU 개수 × `deviceSplitCount`개의 `nvidia.com/gpu`가 Node의 Allocatable에 등록된다.
+
+`operatingmode`는 Node가 HAMi-core Mode와 MIG Mode 중 어느 방식으로 GPU를 나눌지 결정하며, `remote`는 네트워크를 통해서 다른 Server의 GPU를 이용하는 Mode로 이 글에서는 다루지 않는다. `operatingmode`는 `nodeconfig`에서 Node 이름이나 `nodelabelselector`로 Node 단위로 지정하기 때문에 하나의 Cluster에서 Node마다 다른 Mode를 혼용할 수 있지만, 하나의 Node 안에서 GPU마다 다른 Mode를 지정할 수는 없다. 설정과 Node Label은 HAMi Device Plugin이 시작할 때 읽기 때문에, 변경 후에는 해당 Node의 HAMi Device Plugin을 재시작해야 한다.
 
 `deviceMemoryScaling`을 1보다 크게 설정하면 물리 Memory보다 많은 Memory를 할당하는 초과 할당이 가능한데, vGPU별 Memory 제한은 유지되지만 모든 vGPU가 제한값까지 Memory를 이용하면 물리 GPU의 OOM이 발생할 수 있는 실험적인 기능이다. `deviceCoreScaling`도 1보다 크게 설정하면 물리 SM보다 많은 SM 사용률을 할당할 수 있다. 두 Scaling 설정은 MIG Mode에는 적용되지 않으며, MIG Mode에서는 `deviceSplitCount` 대신 GPU가 수용할 수 있는 MIG Instance의 개수가 공유할 수 있는 Container 수를 제한한다.
 

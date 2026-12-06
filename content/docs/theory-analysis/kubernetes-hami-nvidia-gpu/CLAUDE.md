@@ -6,6 +6,13 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-06 [Table 2] 문단 kubernetes-hami 글과 정합화** (사용자 요청 "수정내용 기반으로 살펴봐줘", KR/EN 동시, 미커밋):
+  kubernetes-hami 글에 ConfigMap 3종 구조와 nodeconfig 표기 차이를 추가한 데 맞춰 ① nodeconfig 재정의 기준 "Node 이름과 함께" →
+  "Node 이름이나 Node Label과 함께"(실측 MIG 환경도 nodelabelselector 사용) ② 표기 차이 문장 추가("nvidia Section은 `deviceSplitCount`처럼
+  camelCase, nodeconfig는 `devicesplitcount`처럼 소문자") ③ 문단을 operatingmode 주제 앞에서 2분할. 확인 사항: `operatingmode`는
+  device-config nvidia Section에 없고 nodeconfig 전용(Chart values.yaml "operatingmode is per-node", alpha-kr-dev device-config 실측) —
+  [Table 2]와 기존 서술은 이미 nodeconfig 지정으로 설명하고 있어 추가 수정 불요. 그 외(Table 4 count=deviceSplitCount, MIG 환경 문단,
+  Plugin 시작 시 설정 읽기)는 kubernetes-hami 글 변경과 정합 확인.
 - **2026-11-27 전용 할당 문장을 [Table 1] 아래 문단으로 재이동** (사용자 요청, KR/EN): `gpumem` 행에서 빼서 "`nvidia.com/gpu`는 … vGPU의 개수를 의미한다" 뒤에 배치.
 - **2026-11-27 [File 1] 다중 vGPU 배치 문장 Mode별 한정 + gpumem-percentage 우선순위** (사용자 요청, KR/EN): 근거 v2.11.0 pkg/device/nvidia/device.go
   Fit — devices를 i 역순으로 한 번씩 방문하며 GPU당 vGPU 1개(k.Nums--), 정책은 사전 정렬 순서만 결정; MIG는 `if dev.Mode == "mig" { i++ }`로 같은 GPU
