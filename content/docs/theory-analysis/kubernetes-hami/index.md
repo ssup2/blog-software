@@ -132,7 +132,7 @@ data:
 
 [File 1], [File 2], [File 3]은 세 HAMi ConfigMap의 예시를 나타내고 있다. [File 1]의 `hami-scheduler` ConfigMap에는 kube-scheduler가 이용하는 `KubeSchedulerConfiguration`이 담긴다. [File 2]의 `hami-scheduler-device` ConfigMap은 각 Accelerator Section (`nvidia`, `cambricon`, `hygon` 등) 아래에 개수, Memory, Core Resource 이름이 정의되며, HAMi Device Plugin이 kubelet에 등록할 Resource 이름과 Scheduler Extender가 Pod의 요청에서 인식할 Resource 이름이 이 설정으로 통일된다. 각 Section에는 Resource 이름 외에도 분할 개수 (`deviceSplitCount`) 같은 Accelerator별 설정이 함께 담기며, 설정 항목은 Accelerator마다 다르다.
 
-[File 3]의 `hami-device-plugin` ConfigMap은 `nodeconfig`에 Node 이름이나 Node Label로 선택한 Node에 적용할 설정 목록이 담기며, 선택된 Node에서는 `hami-scheduler-device` ConfigMap의 설정보다 우선 적용된다. [File 3]은 [Figure 1]의 예시처럼 `gpu-node` Node의 분할 개수만 2로 지정하는 예시이다.
+[File 3]의 `hami-device-plugin` ConfigMap은 `nodeconfig`에 Node 이름이나 Node Label로 선택한 Node에 적용할 설정 목록이 담기며, 분할 개수처럼 `hami-scheduler-device` ConfigMap에도 존재하는 설정은 선택된 Node에서 `nodeconfig`의 값이 우선 적용된다. [File 3]은 [Figure 1]의 예시처럼 [File 2]의 분할 개수 10을 `gpu-node` Node에서만 2로 덮어쓰는 예시이며, 같은 분할 개수 설정이 [File 2]에서는 `deviceSplitCount`로, `nodeconfig`에서는 `devicesplitcount`로 표기된다.
 
 ### 1.1. Accelerator 등록
 

@@ -11,6 +11,15 @@ HAMi 자체(이기종 AI 가속기 가상화 Middleware)에 포커스를 두고 
 
 ## 문서 구성 및 상태
 
+- **2026-12-06 Figure 2에 hami-device-plugin ConfigMap 추가** (사용자 재작도): ConfigMap 박스 2개(scheduler-device, device-plugin)를
+  세로로 붙이고 "1. Get Configs" 화살표 하나가 둘을 가리킴. `devicesplitcount: 2`는 nodeconfig 표기(소문자)로 device-plugin 박스 안에 —
+  [File 3]의 gpu-node override 예시와 정합. 이전의 "대표만 그린 허용된 차이"는 해소됨. Figure 1의 "HAMi Configs / deviceSplitCount: 2"
+  박스는 특정 ConfigMap에 붙지 않은 대표 표기라 camelCase 유지(개요 예시 문단과 일치). 본문 deviceSplitCount 표기 전수 검토 결과
+  수정 불요 — lowercase는 nodeconfig 내용을 직접 보여주는 곳([File 3], 표기 비교 문장)에만.
+- **2026-12-06 File 3 설명에 분할 개수 override 관계 명시** (사용자 요청, KR/EN 동시, 미커밋): File 3 문단을 "분할 개수처럼 두 ConfigMap에
+  모두 존재하는 설정은 nodeconfig 값이 우선" + "[File 2]의 10을 gpu-node에서만 2로 덮어쓰는 예시" + 표기 차이(device-config는
+  `deviceSplitCount` camelCase, nodeconfig는 `devicesplitcount` 소문자)로 재작성. 근거: 실측 device-config(nvidia.deviceSplitCount: 10)와
+  HAMi Chart values.yaml nodeconfig 예시 필드(`devicesplitcount`), "per-node resource settings … override" 주석.
 - **2026-12-06 본문에 [File 1~3] 참조 연결 + deviceSplitCount 병기** (사용자 요청, KR/EN 동시, 미커밋): ① 1.1 등록 1단계의 두
   ConfigMap에 ([File 2]), ([File 3]) 참조 추가 ② [Shell 2] 설명 첫 문장을 "[File 1]의 `hami-scheduler` ConfigMap에 저장된 …
   전체 내용"으로 연결 ③ managedResources 문단을 "[File 2]에 정의된 Resource 이름으로 등록된다"로 수정 ④ "분할 개수 같은 … 설정"

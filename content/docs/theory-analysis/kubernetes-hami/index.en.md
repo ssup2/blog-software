@@ -132,7 +132,7 @@ data:
 
 [File 1], [File 2], and [File 3] show examples of the three HAMi ConfigMaps. The `hami-scheduler` ConfigMap in [File 1] contains the `KubeSchedulerConfiguration` used by kube-scheduler. In the `hami-scheduler-device` ConfigMap in [File 2], the count, Memory, and Core Resource names are defined under each Accelerator Section (`nvidia`, `cambricon`, `hygon`, etc.), and this setting unifies the Resource names that HAMi Device Plugin registers with kubelet and the Resource names that the Scheduler Extender recognizes in Pod requests. In addition to Resource names, each Section also contains per-Accelerator settings such as the split count (`deviceSplitCount`), and the setting items differ for each Accelerator.
 
-The `hami-device-plugin` ConfigMap in [File 3] contains, in `nodeconfig`, a list of settings applied to Nodes selected by Node name or Node Label, which take precedence over the settings of the `hami-scheduler-device` ConfigMap on the selected Nodes. [File 3] is an example that sets the split count to 2 only for the `gpu-node` Node, as in the example of [Figure 1].
+The `hami-device-plugin` ConfigMap in [File 3] contains, in `nodeconfig`, a list of settings applied to Nodes selected by Node name or Node Label, and for settings that also exist in the `hami-scheduler-device` ConfigMap, such as the split count, the `nodeconfig` value takes precedence on the selected Nodes. [File 3] is an example that overrides the split count of 10 in [File 2] with 2 only for the `gpu-node` Node, as in the example of [Figure 1], and the same split count setting is written as `deviceSplitCount` in [File 2] and as `devicesplitcount` in `nodeconfig`.
 
 ### 1.1. Accelerator Registration
 
