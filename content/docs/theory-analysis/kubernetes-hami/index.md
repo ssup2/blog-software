@@ -21,7 +21,9 @@ title: Kubernetes HAMi
 
 [Figure 1]은 HAMi의 Architecture를 나타내고 있다. HAMi의 구성 요소와 Monitoring은 다음과 같다.
 
-* **HAMi Scheduler** : `hami-scheduler` Deployment를 통해서 동작하며, 하나의 Pod 안에서 kube-scheduler Container와 Scheduler Extender Container가 함께 동작한다. [Figure 1]의 **Scheduler Extender** 경로와 같이 kube-scheduler는 같은 Pod 안의 Scheduler Extender를 Loopback (`9444` Port) 으로 호출한다. Accelerator를 요청하는 Pod의 Scheduler를 HAMi Scheduler로 변경하는 Mutating Webhook도 Scheduler Extender가 함께 제공하며, [Figure 1]의 **Mutating Webhook** 경로와 같이 kube-apiserver가 `hami-scheduler` Service를 통해서 이를 호출한다. 모든 종류의 Accelerator가 하나의 HAMi Scheduler를 공유하며, Accelerator별 Scheduling 동작은 HAMi Scheduler 내부의 Accelerator별 Package로 구현되어 있다.
+* **HAMi Scheduler** : Accelerator를 요청하는 Pod의 Scheduling을 담당하며, Pod의 요청 조건을 만족하는 Node와 할당할 Accelerator를 함께 선택하고 Accelerator별 할당 내역을 관리한다. `hami-scheduler` Deployment를 통해서 동작하며, 하나의 Pod 안에서 kube-scheduler Container와 Scheduler Extender Container가 함께 동작한다.
+  * **Accelerator Scheduling** : [Figure 1]의 **Scheduler Extender** 경로와 같이 kube-scheduler는 같은 Pod 안의 Scheduler Extender를 Loopback (`9444` Port) 으로 호출하여 Node와 Accelerator 선택을 맡긴다. 하나의 HAMi Scheduler가 모든 종류의 Accelerator를 Scheduling하며, Accelerator별 Scheduling 동작은 HAMi Scheduler 내부의 Accelerator별 Package로 구현되어 있다.
+  * **Mutating Webhook** : Accelerator를 요청하는 Pod의 Scheduler를 HAMi Scheduler로 변경하는 Mutating Webhook도 Scheduler Extender가 함께 제공하며, [Figure 1]의 **Mutating Webhook** 경로와 같이 kube-apiserver가 `hami-scheduler` Service를 통해서 이를 호출한다.
 * **HAMi Device Plugin** : `hami-device-plugin` DaemonSet을 통해서 Accelerator가 존재하는 Node에서 동작하며, Accelerator를 kubelet에 등록하고, Accelerator의 Health 상태를 확인하며, Accelerator를 Container에 할당하는 역할을 수행한다. NUMA 정렬 때문에 HAMi Scheduler가 선택한 Accelerator를 할당할 수 없으면, [Figure 1]의 **Device Plugin Refit** 경로와 같이 HAMi Scheduler에게 Accelerator를 다시 선택하도록 요청한다.
 * **격리 계층** : 공유 할당된 Accelerator가 제한을 초과하여 사용되지 않도록 강제하는 계층이다. HAMi Scheduler가 선택한 Device와 제한 값을 Pod Annotation에 기록하고 HAMi Device Plugin이 이를 참조하여 할당하는 방식을 **HAMi Protocol**이라고 하며, 격리는 다음의 세 가지 수준으로 분류된다. 계층이 Hardware에 가까울수록 격리는 강해지지만 분할의 유연성은 줄어든다.
   * **Library 수준 격리** : Container에 주입된 격리 Library가 User 공간에서 Accelerator API 호출을 가로채서 Memory 할당과 Core 사용을 제한한다. 제한이 API 호출 시점에 이루어지기 때문에 Memory 크기와 Core 사용률을 임의의 값으로 지정할 수 있다. 격리 Library는 HAMi Device Plugin이 시작될 때 [Figure 1]의 **Copy**를 통해서 Node에 설치되고, Pod에 Accelerator가 할당되면 [Figure 1]의 **Bind Mount**를 통해서 Container에 전달된다.
@@ -148,27 +150,27 @@ $ kubectl get mutatingwebhookconfigurations hami-webhook -o yaml
 webhooks:
 - name: vgpu.hami.io
   clientConfig:
-    service:
+    service:                       # Webhook requests are sent to the /webhook path (443 Port) of the hami-scheduler Service
       name: hami-scheduler
       namespace: kube-system
       path: /webhook
       port: 443
-  rules:
+  rules:                           # Pod creation (CREATE) and update (UPDATE) requests go through the Webhook
   - apiGroups: [""]
     apiVersions: [v1]
     operations: [CREATE, UPDATE]
     resources: [pods]
-  namespaceSelector:
+  namespaceSelector:               # Excludes Namespaces labeled hami.io/webhook: ignore
     matchExpressions:
     - key: hami.io/webhook
       operator: NotIn
       values: [ignore]
-  objectSelector:
+  objectSelector:                  # Excludes Pods labeled hami.io/webhook: ignore
     matchExpressions:
     - key: hami.io/webhook
       operator: NotIn
       values: [ignore]
-  failurePolicy: Ignore
+  failurePolicy: Ignore            # Pods are created as-is if the Webhook does not respond
   sideEffects: None
 
 $ kubectl -n kube-system get svc hami-scheduler
@@ -188,7 +190,7 @@ hami-scheduler-6d94b4bd6f-dsbg6   2/2     Running   0          3m40s   10.244.0.
 
 Service의 `443` Port는 `hami-scheduler` Pod의 `9443` Port로 연결되며, 이 Pod 안의 Scheduler Extender Container (`vgpu-scheduler-extender`) 가 Webhook 요청을 수신한다. Endpoint (`10.244.0.24:9443`) 도 `hami-scheduler-6d94b4bd6f-dsbg6` Pod의 IP와 일치한다. 함께 보이는 `9395` Port는 [Figure 1]의 Metrics 경로와 같이 Service의 `31993` Port를 통해서 HAMi Scheduler가 Prometheus Metric을 제공하는 Port이다.
 
-Webhook은 Pod 생성 요청에서 Pod가 `hami-scheduler-device` ConfigMap에 등록된 Accelerator Resource ([Table 2], [Table 3] 등) 중 하나라도 요청하는지 검사하고, 요청하는 경우에만 Pod의 `schedulerName`을 `hami-scheduler`로 변경한다. `schedulerName`이 `default-scheduler`인 Pod (`schedulerName`을 지정하지 않은 경우 포함) 만 변경 대상이며, 다른 Scheduler가 지정된 Pod는 그대로 둔다.
+Webhook은 Pod 생성 요청에서 Pod가 `hami-scheduler-device` ConfigMap에 등록된 Accelerator Resource 이름 ([Shell 1], [Table 2], [Table 3] 등) 중 하나라도 요청하는지 검사하고, 요청하는 경우에만 Pod의 `schedulerName`을 `hami-scheduler`로 변경한다. `schedulerName`이 `default-scheduler`인 Pod (`schedulerName`을 지정하지 않은 경우 포함) 만 변경 대상이며, 다른 Scheduler가 지정된 Pod는 그대로 둔다.
 
 ### 1.3. Accelerator Scheduling
 

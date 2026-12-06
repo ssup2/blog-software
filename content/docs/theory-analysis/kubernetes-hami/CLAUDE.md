@@ -11,6 +11,19 @@ HAMi 자체(이기종 AI 가속기 가상화 Middleware)에 포커스를 두고 
 
 ## 문서 구성 및 상태
 
+- **2026-12-06 [Shell 2] webhook YAML에 주석 추가** (사용자 요청, KR/EN 동시): `hami-webhook` YAML의 `service`(요청 전달 경로),
+  `rules`(CREATE/UPDATE 대상), `namespaceSelector`/`objectSelector`(ignore Label 제외), `failurePolicy`(미응답 시 그대로 생성) 줄에
+  [Shell 3] 스타일의 영문 주석을 붙임. `sideEffects`는 주석 없이 둠.
+- **2026-12-06 [Shell 2] 검사 대상 Resource 발췌 추가 후 롤백** (사용자 요청, KR/EN 동시): Shell 2 끝에 `hami-scheduler-device` ConfigMap의
+  `resource.*Name` grep 발췌를 추가했으나 [Shell 1]과 내용 중복이라 사용자 선택으로 같은 날 제거(캡션 원복). 대신 Webhook 설명 문단을
+  "`hami-scheduler-device` ConfigMap에 등록된 Accelerator Resource 이름 ([Shell 1], [Table 2], [Table 3] 등)"으로 고쳐 [Shell 1] 참조를 추가.
+  발췌는 alpha-kr-dev(HAMi v2.11.0, Chart 기본값이라 Test Node [Shell 1]과 값 동일)에서 실측했었음 — 추후 필요 시 재사용 가능.
+- **2026-12-06 개요 HAMi Scheduler bullet 재구성** (사용자 요청, KR/EN 동시): 역할 문장("Pod 요청 조건을 만족하는 Node와 할당할 Accelerator를 함께 선택, Accelerator별 할당 내역 관리")과
+  Deployment/Container 구조를 도입에 두고, 기능 기준 하위 개조식 2개(**Accelerator Scheduling** Loopback 9444 + Accelerator별 Package,
+  **Mutating Webhook** kube-apiserver → Service)로 분리. 처음 제안한 "구성/Scheduler Extender 경로/Mutating Webhook 경로" 3분할은
+  사용자가 쪼개는 축이 마음에 안 든다고 하여 기능 기준으로 재선택. 내용 추가 없이 재배치만(역할 문장만 신규).
+  "모든 종류의 Accelerator가 하나의 HAMi Scheduler를 공유하며"는 사용자가 "공유" 표현이 어색하다고 하여
+  "하나의 HAMi Scheduler가 모든 종류의 Accelerator를 Scheduling하며"로 주어를 바꿔 수정.
 - **2026-11-22 상한 문단에 운영 권고 + 기본값 추가** (사용자 요청, KR/EN): 기본값 10은 Chart values.yaml `devices.nvidia.deviceSplitCount`, `vnpus.deviceSplitCount` 기준(AMD는 Plugin 옵션 `splitCount` 기본 10, gfx12+는 2라 본문 미기재).
 - **2026-11-22 분할 개수 서술 방향 정리** (사용자 요청, KR/EN 동시): "분할 개수 = 물리 Accelerator 하나를 동시에 할당받을 수 있는 Container 최대 개수"를
   정의로 먼저 두고, 부풀림은 "Device Plugin 규격의 제약(kubelet Device ID 독점 할당) 때문"으로 서술. 변경: [Table 1] Resource 요청 행, [Figure 1] 예시 문단

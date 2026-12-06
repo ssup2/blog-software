@@ -21,7 +21,9 @@ However, since the Device Plugin specification only allows limited information s
 
 [Figure 1] shows the Architecture of HAMi. HAMi's components and Monitoring are as follows.
 
-* **HAMi Scheduler** : Runs through the `hami-scheduler` Deployment, and the kube-scheduler Container and the Scheduler Extender Container run together in one Pod. As in the **Scheduler Extender** path of [Figure 1], kube-scheduler calls the Scheduler Extender in the same Pod through Loopback (`9444` Port). The Scheduler Extender also provides the Mutating Webhook that changes the Scheduler of Pods requesting Accelerators to HAMi Scheduler, and as in the **Mutating Webhook** path of [Figure 1], kube-apiserver calls it through the `hami-scheduler` Service. All kinds of Accelerators share one HAMi Scheduler, and the Scheduling behavior for each Accelerator is implemented in per-Accelerator Packages inside HAMi Scheduler.
+* **HAMi Scheduler** : Performs the Scheduling of Pods requesting Accelerators, selecting both the Node satisfying the Pod's request conditions and the Accelerators to allocate, and manages the allocation history of each Accelerator. Runs through the `hami-scheduler` Deployment, and the kube-scheduler Container and the Scheduler Extender Container run together in one Pod.
+  * **Accelerator Scheduling** : As in the **Scheduler Extender** path of [Figure 1], kube-scheduler calls the Scheduler Extender in the same Pod through Loopback (`9444` Port) and delegates the Node and Accelerator selection to it. One HAMi Scheduler schedules all kinds of Accelerators, and the Scheduling behavior for each Accelerator is implemented in per-Accelerator Packages inside HAMi Scheduler.
+  * **Mutating Webhook** : The Scheduler Extender also provides the Mutating Webhook that changes the Scheduler of Pods requesting Accelerators to HAMi Scheduler, and as in the **Mutating Webhook** path of [Figure 1], kube-apiserver calls it through the `hami-scheduler` Service.
 * **HAMi Device Plugin** : Runs on Nodes with Accelerators through the `hami-device-plugin` DaemonSet, and registers Accelerators with kubelet, checks the Health state of Accelerators, and allocates Accelerators to Containers. When it cannot allocate the Accelerators selected by HAMi Scheduler because of NUMA alignment, it asks HAMi Scheduler to re-select Accelerators, as in the **Device Plugin Refit** path of [Figure 1].
 * **Isolation Layer** : The layer that enforces that shared Accelerators are not used beyond their limits. The method in which HAMi Scheduler records the selected Device and limit values in Pod Annotations and HAMi Device Plugin refers to them for allocation is called the **HAMi Protocol**, and isolation is classified into the following three levels. The closer the layer is to Hardware, the stronger the isolation but the less flexible the partitioning.
   * **Library-level Isolation** : The isolation Library injected into the Container intercepts Accelerator API calls in user space and limits Memory allocation and Core usage. Since the limit is applied at API call time, Memory size and Core utilization can be specified as arbitrary values. The isolation Library is installed on the Node through the **Copy** in [Figure 1] when HAMi Device Plugin starts, and is delivered to the Container through the **Bind Mount** in [Figure 1] when an Accelerator is allocated to a Pod.
@@ -148,27 +150,27 @@ $ kubectl get mutatingwebhookconfigurations hami-webhook -o yaml
 webhooks:
 - name: vgpu.hami.io
   clientConfig:
-    service:
+    service:                       # Webhook requests are sent to the /webhook path (443 Port) of the hami-scheduler Service
       name: hami-scheduler
       namespace: kube-system
       path: /webhook
       port: 443
-  rules:
+  rules:                           # Pod creation (CREATE) and update (UPDATE) requests go through the Webhook
   - apiGroups: [""]
     apiVersions: [v1]
     operations: [CREATE, UPDATE]
     resources: [pods]
-  namespaceSelector:
+  namespaceSelector:               # Excludes Namespaces labeled hami.io/webhook: ignore
     matchExpressions:
     - key: hami.io/webhook
       operator: NotIn
       values: [ignore]
-  objectSelector:
+  objectSelector:                  # Excludes Pods labeled hami.io/webhook: ignore
     matchExpressions:
     - key: hami.io/webhook
       operator: NotIn
       values: [ignore]
-  failurePolicy: Ignore
+  failurePolicy: Ignore            # Pods are created as-is if the Webhook does not respond
   sideEffects: None
 
 $ kubectl -n kube-system get svc hami-scheduler
@@ -188,7 +190,7 @@ hami-scheduler-6d94b4bd6f-dsbg6   2/2     Running   0          3m40s   10.244.0.
 
 The `443` Port of the Service is connected to the `9443` Port of the `hami-scheduler` Pod, and the Scheduler Extender Container (`vgpu-scheduler-extender`) in this Pod receives the Webhook requests. The Endpoint (`10.244.0.24:9443`) also matches the IP of the `hami-scheduler-6d94b4bd6f-dsbg6` Pod. The `9395` Port shown together is the Port through which HAMi Scheduler provides Prometheus Metrics via the `31993` Port of the Service, as in the Metrics path of [Figure 1].
 
-For a Pod creation request, the Webhook checks whether the Pod requests at least one of the Accelerator Resources registered in the `hami-scheduler-device` ConfigMap ([Table 2], [Table 3], etc.), and changes the Pod's `schedulerName` to `hami-scheduler` only if it does. Only Pods whose `schedulerName` is `default-scheduler` (including Pods that do not specify `schedulerName`) are targets of the change, and Pods with another Scheduler specified are left as they are.
+For a Pod creation request, the Webhook checks whether the Pod requests at least one of the Accelerator Resource names registered in the `hami-scheduler-device` ConfigMap ([Shell 1], [Table 2], [Table 3], etc.), and changes the Pod's `schedulerName` to `hami-scheduler` only if it does. Only Pods whose `schedulerName` is `default-scheduler` (including Pods that do not specify `schedulerName`) are targets of the change, and Pods with another Scheduler specified are left as they are.
 
 ### 1.3. Accelerator Scheduling
 
