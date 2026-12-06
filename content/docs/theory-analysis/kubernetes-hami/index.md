@@ -30,8 +30,8 @@ title: Kubernetes HAMi
   * **Driver 수준 격리** : 하드웨어 자체는 공유된 상태에서 Accelerator Driver가 각 Pod의 Memory 할당량과 Core 사용률을 추적하고 강제한다. 제한을 Application이 아니라 Driver가 수행하기 때문에 별도의 Library 주입이 필요하지 않고, 하나의 물리 Accelerator 위에 할당량이 설정된 다수의 Instance를 올릴 수 있다.
   * **Hardware 수준 격리** : 하드웨어 자체가 물리적으로 분할되어 각 Partition이 독립된 Memory와 Core를 갖는 가상 Accelerator가 생성된다. 분할 가능한 구성은 제조사가 Chip마다 미리 정의한 Template (고정된 Memory와 Core 조합) 집합으로 한정되며, Pod에는 이 Template 중 하나가 할당된다. 격리가 가장 확실한 대신 Template보다 세밀한 분할은 불가능하다.
 * **Config** : HAMi의 설정은 세 개의 ConfigMap으로 관리되며, [Figure 1]의 **Config** 경로와 같이 Component마다 참조하는 ConfigMap이 연결되어 있다. 각 ConfigMap에는 다음의 설정이 담긴다.
-  * **`hami-scheduler` ConfigMap** : HAMi Scheduler 내부의 kube-scheduler가 이용하는 KubeSchedulerConfiguration이 담긴다. kube-scheduler가 호출할 Scheduler Extender의 접점과 Scheduler Extender가 관리하는 Accelerator Resource가 이 설정에 정의된다.
-  * **`hami-scheduler-device` ConfigMap** : Accelerator별 Resource 이름과 분할 개수 같은 Accelerator별 설정이 담긴다. Scheduler Extender와 HAMi Device Plugin이 함께 참조하기 때문에, Scheduler Extender가 Pod의 요청에서 인식하는 Resource 이름과 HAMi Device Plugin이 kubelet에 등록하는 Resource 이름이 이 설정으로 통일된다.
+  * **`hami-scheduler` ConfigMap** : HAMi Scheduler 내부의 kube-scheduler가 이용하는 `KubeSchedulerConfiguration`이 담긴다. kube-scheduler가 호출할 Scheduler Extender의 접점과 Scheduler Extender가 관리하는 Accelerator Resource가 이 설정에 정의된다.
+  * **`hami-scheduler-device` ConfigMap** : Accelerator별 Resource 이름과 분할 개수 (`deviceSplitCount`) 같은 Accelerator별 설정이 담긴다. Scheduler Extender와 HAMi Device Plugin이 함께 참조하기 때문에, Scheduler Extender가 Pod의 요청에서 인식하는 Resource 이름과 HAMi Device Plugin이 kubelet에 등록하는 Resource 이름이 이 설정으로 통일된다.
   * **`hami-device-plugin` ConfigMap** : HAMi Device Plugin의 Node별 설정이 담긴다. Node 이름이나 Node Label로 Node 집합을 선택하여, 선택한 Node에만 공통 설정과 다른 설정을 적용할 수 있다.
 * **Monitoring** : [Figure 1]의 **Metrics** 경로와 같이 HAMi Scheduler는 `9395` Port에서 Accelerator별, Pod별 할당 내역을, HAMi Device Plugin의 `vgpu-monitor` Container는 `9394` Port에서 GPU 상태와 Container별 실제 GPU 사용량을 Prometheus Metric으로 제공한다. `vgpu-monitor` Container는 NVIDIA GPU용 HAMi Device Plugin에만 포함되기 때문에 실제 사용량 Metric은 NVIDIA GPU에서만 제공된다.
 
@@ -67,44 +67,72 @@ HAMi Scheduler는 `hami-scheduler-device` ConfigMap에 정의된 Accelerator별 
 
 제조사 Device Plugin을 쓸 때는 Device 선택과 격리 적용을 모두 벤더 Plugin이 담당하기 때문에, HAMi는 Scheduling에만 관여한다. 격리 계층은 Accelerator Driver가 담당하는 Driver 수준이 다수이며, 일부는 벤더 Library 주입 (Library 수준) 이나 Hardware 분할 (Hardware 수준) 도 함께 쓴다. 이 경우 HAMi가 제공하는 가치는 Pod Annotation 기반의 Scheduling 정책 지정과 여러 벤더를 하나의 Scheduler로 통합 운영하는 수준에 그치며, HAMi의 핵심 가치는 HAMi Protocol을 이용할 때 나타난다.
 
-```shell {caption="[Shell 1] HAMi ConfigMap 설정 확인"}
-$ kubectl -n kube-system get configmap hami-scheduler -o jsonpath='{.data.config\.yaml}'
-apiVersion: kubescheduler.config.k8s.io/v1
-kind: KubeSchedulerConfiguration
-...
-
-$ kubectl -n kube-system get configmap hami-scheduler-device -o jsonpath='{.data.device-config\.yaml}'
-nvidia:
-  resourceCountName: nvidia.com/gpu
-  resourceMemoryName: nvidia.com/gpumem
-  resourceMemoryPercentageName: nvidia.com/gpumem-percentage
-  resourceCoreName: nvidia.com/gpucores
-  resourcePriorityName: nvidia.com/priority
-  ...
-  deviceSplitCount: 10
-  deviceMemoryScaling: 1
-  deviceCoreScaling: 1
-  ...
-cambricon:
-  resourceCountName: cambricon.com/vmlu
-  resourceMemoryName: cambricon.com/mlu.smlu.vmemory
-  resourceCoreName: cambricon.com/mlu.smlu.vcore
-hygon:
-  resourceCountName: hygon.com/hcunum
-  resourceMemoryName: hygon.com/hcumem
-  resourceCoreName: hygon.com/hcucores
-  memoryFactor: 1
-...
-
-$ kubectl -n kube-system get configmap hami-device-plugin -o jsonpath='{.data.config\.json}'
-{
-  "nodeconfig": [
+```yaml {caption="[File 1] hami-scheduler ConfigMap", linenos=table}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hami-scheduler
+  namespace: kube-system
+data:
+  config.yaml: |
+    apiVersion: kubescheduler.config.k8s.io/v1
+    kind: KubeSchedulerConfiguration
     ...
-  ]
-}
 ```
 
-[Shell 1]은 세 HAMi ConfigMap의 설정 내용을 나타내고 있다. `hami-scheduler-device` ConfigMap은 각 Accelerator Section (`nvidia`, `cambricon`, `hygon` 등) 아래에 개수, Memory, Core Resource 이름이 정의되며, HAMi Device Plugin이 kubelet에 등록할 Resource 이름과 Scheduler Extender가 Pod의 요청에서 인식할 Resource 이름이 이 설정으로 통일된다. 각 Section에는 Resource 이름 외에도 분할 개수 같은 Accelerator별 설정이 함께 담기며, 설정 항목은 Accelerator마다 다르다. `hami-device-plugin` ConfigMap의 `nodeconfig`에는 Node별 설정 목록이 담기며, 선택된 Node에서는 `hami-scheduler-device` ConfigMap의 설정보다 우선 적용된다.
+```yaml {caption="[File 2] hami-scheduler-device ConfigMap", linenos=table}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hami-scheduler-device
+  namespace: kube-system
+data:
+  device-config.yaml: |
+    nvidia:
+      resourceCountName: nvidia.com/gpu
+      resourceMemoryName: nvidia.com/gpumem
+      resourceMemoryPercentageName: nvidia.com/gpumem-percentage
+      resourceCoreName: nvidia.com/gpucores
+      resourcePriorityName: nvidia.com/priority
+      ...
+      deviceSplitCount: 10
+      deviceMemoryScaling: 1
+      deviceCoreScaling: 1
+      ...
+    cambricon:
+      resourceCountName: cambricon.com/vmlu
+      resourceMemoryName: cambricon.com/mlu.smlu.vmemory
+      resourceCoreName: cambricon.com/mlu.smlu.vcore
+    hygon:
+      resourceCountName: hygon.com/hcunum
+      resourceMemoryName: hygon.com/hcumem
+      resourceCoreName: hygon.com/hcucores
+      memoryFactor: 1
+    ...
+```
+
+```yaml {caption="[File 3] hami-device-plugin ConfigMap", linenos=table}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hami-device-plugin
+  namespace: kube-system
+data:
+  config.json: |
+    {
+      "nodeconfig": [
+        {
+          "name": "gpu-node",
+          "devicesplitcount": 2,
+          ...
+        }
+      ]
+    }
+```
+
+[File 1], [File 2], [File 3]은 세 HAMi ConfigMap의 예시를 나타내고 있다. [File 1]의 `hami-scheduler` ConfigMap에는 kube-scheduler가 이용하는 `KubeSchedulerConfiguration`이 담긴다. [File 2]의 `hami-scheduler-device` ConfigMap은 각 Accelerator Section (`nvidia`, `cambricon`, `hygon` 등) 아래에 개수, Memory, Core Resource 이름이 정의되며, HAMi Device Plugin이 kubelet에 등록할 Resource 이름과 Scheduler Extender가 Pod의 요청에서 인식할 Resource 이름이 이 설정으로 통일된다. 각 Section에는 Resource 이름 외에도 분할 개수 (`deviceSplitCount`) 같은 Accelerator별 설정이 함께 담기며, 설정 항목은 Accelerator마다 다르다.
+
+[File 3]의 `hami-device-plugin` ConfigMap은 `nodeconfig`에 Node 이름이나 Node Label로 선택한 Node에 적용할 설정 목록이 담기며, 선택된 Node에서는 `hami-scheduler-device` ConfigMap의 설정보다 우선 적용된다. [File 3]은 [Figure 1]의 예시처럼 `gpu-node` Node의 분할 개수만 2로 지정하는 예시이다.
 
 ### 1.1. Accelerator 등록
 
@@ -112,7 +140,7 @@ $ kubectl -n kube-system get configmap hami-device-plugin -o jsonpath='{.data.co
 
 Accelerator 등록은 HAMi Device Plugin이 수행하며, Device Plugin 규격의 제약 때문에 Node에 존재하는 물리 Accelerator를 분할 개수만큼 부풀려서 Kubernetes에 등록한다. [Figure 2]는 Accelerator 등록 과정을 나타내고 있다.
 
-1. HAMi Device Plugin이 `hami-device-plugin` DaemonSet을 통해서 Accelerator Node에서 동작을 시작하며, `hami-scheduler-device` ConfigMap과 `hami-device-plugin` ConfigMap에서 분할 개수 (`deviceSplitCount`) 같은 Accelerator별 설정과 Node별 설정을 읽는다.
+1. HAMi Device Plugin이 `hami-device-plugin` DaemonSet을 통해서 Accelerator Node에서 동작을 시작하며, `hami-scheduler-device` ConfigMap ([File 2]) 과 `hami-device-plugin` ConfigMap ([File 3]) 에서 분할 개수 (`deviceSplitCount`) 같은 Accelerator별 설정과 Node별 설정을 읽는다.
 2. HAMi Device Plugin은 Node의 Accelerator를 탐색하여 UUID, Memory 크기, Core 개수, Type 정보를 파악한다.
 3. HAMi Device Plugin은 `/var/lib/kubelet/device-plugins/` Directory에 자신의 Unix Domain Socket을 생성하고 gRPC Server를 시작한다. Socket 파일 이름은 Device Plugin마다 다르며, NVIDIA GPU는 `nvidia-gpu.sock`을 이용한다.
 4. HAMi Device Plugin은 kubelet의 Unix Domain Socket (`/var/lib/kubelet/device-plugins/kubelet.sock`) 을 통해서 `Register()` gRPC 요청을 전송하여 Plugin 자신을 kubelet에 등록한다. 요청에는 Resource 이름과 3단계에서 생성한 Socket 파일 이름이 포함된다.
@@ -123,7 +151,7 @@ Accelerator 등록은 HAMi Device Plugin이 수행하며, Device Plugin 규격�
 
 kubelet의 Device Plugin 규격은 Device의 ID와 Health 상태 같은 제한된 정보만 전달할 수 있기 때문에, Accelerator의 Memory 크기 같은 상세 정보는 Device Plugin 규격으로는 전달할 수 없다. 즉 Node의 Allocatable에는 Accelerator 개수만 등록되고, Accelerator의 Memory 크기와 Core 사용률은 등록되지 않는다. 따라서 HAMi Device Plugin은 상세 정보를 `hami.io/node-[accelerator]-register` Node Annotation에 별도로 기록하며, 이후 Scheduler Extender가 이 Annotation을 참조하여 Scheduling을 수행한다. Annotation은 주기적으로 갱신되기 때문에 Node의 Accelerator 상태 변화도 Scheduler Extender에 반영된다.
 
-```yaml {caption="[File 1] Node에 설정되는 HAMi Annotation", linenos=table}
+```yaml {caption="[File 4] Node에 설정되는 HAMi Annotation", linenos=table}
 apiVersion: v1
 kind: Node
 metadata:
@@ -132,7 +160,7 @@ metadata:
     hami.io/node-[accelerator]-register: '[{"id":"[UUID-1]","count":2,"devmem":81920,"devcore":100,"type":"[Type]","mode":"hami-core","health":true},{"id":"[UUID-2]","index":1,"count":2,"devmem":81920,"devcore":100,"type":"[Type]","numa":1,"mode":"hami-core","health":true}]'
 ```
 
-[File 1]은 Accelerator 등록 과정에서 HAMi Device Plugin이 Node에 기록하는 `hami.io/node-[accelerator]-register` 계열 Annotation의 예시를 나타내고 있다. 하나의 Annotation에 Node의 물리 Accelerator 목록이 담기며, Accelerator Suffix는 Accelerator 종류에 따라 바뀐다. 값은 대부분 JSON 배열로 기록되지만 일부 Accelerator는 쉼표로 구분된 문자열을 이용한다. 물리 Accelerator별로 기록되는 항목은 [Table 4]와 같다.
+[File 4]는 Accelerator 등록 과정에서 HAMi Device Plugin이 Node에 기록하는 `hami.io/node-[accelerator]-register` 계열 Annotation의 예시를 나타내고 있다. 하나의 Annotation에 Node의 물리 Accelerator 목록이 담기며, Accelerator Suffix는 Accelerator 종류에 따라 바뀐다. 값은 대부분 JSON 배열로 기록되지만 일부 Accelerator는 쉼표로 구분된 문자열을 이용한다. 물리 Accelerator별로 기록되는 항목은 [Table 4]와 같다.
 
 {{< table caption="[Table 4] Node Register Annotation의 Accelerator별 항목" >}}
 | 항목 | 의미 | 예시 값 |
@@ -156,7 +184,7 @@ metadata:
 
 Accelerator를 요청하는 Pod는 Accelerator별 할당 내역을 관리하는 HAMi Scheduler가 Scheduling해야 한다. HAMi는 사용자가 Pod마다 `schedulerName`을 직접 지정하지 않아도 되도록, HAMi Scheduler의 **Mutating Webhook**이 Pod 생성 요청을 가로채서 Pod의 Scheduler를 HAMi Scheduler로 변경한다.
 
-```shell {caption="[Shell 2] HAMi Mutating Webhook Configuration과 대상 hami-scheduler Service 확인"}
+```shell {caption="[Shell 1] HAMi Mutating Webhook Configuration과 대상 hami-scheduler Service 확인"}
 $ kubectl get mutatingwebhookconfigurations
 NAME                                   WEBHOOKS   AGE
 hami-webhook                           1          24d
@@ -203,11 +231,11 @@ NAME                              READY   STATUS    RESTARTS   AGE     IP       
 hami-scheduler-6d94b4bd6f-dsbg6   2/2     Running   0          3m40s   10.244.0.24   gpu
 ```
 
-[Shell 2]는 [Figure 1]의 Mutating Webhook 경로에 이용되는 Mutating Webhook Configuration (`hami-webhook`) 과 Webhook 요청을 수신하는 `hami-scheduler` Service를 나타내고 있다. `rules`에 따라서 Pod 생성 요청 (`CREATE`) 이 Webhook을 거치며, `clientConfig.service`가 가리키는 `hami-scheduler` Service의 `/webhook` 경로 (`443` Port) 로 요청이 전달된다.
+[Shell 1]은 [Figure 1]의 Mutating Webhook 경로에 이용되는 Mutating Webhook Configuration (`hami-webhook`) 과 Webhook 요청을 수신하는 `hami-scheduler` Service를 나타내고 있다. `rules`에 따라서 Pod 생성 요청 (`CREATE`) 이 Webhook을 거치며, `clientConfig.service`가 가리키는 `hami-scheduler` Service의 `/webhook` 경로 (`443` Port) 로 요청이 전달된다.
 
 Service의 `443` Port는 `hami-scheduler` Pod의 `9443` Port로 연결되며, 이 Pod 안의 Scheduler Extender Container (`vgpu-scheduler-extender`) 가 Webhook 요청을 수신한다. Endpoint (`10.244.0.24:9443`) 도 `hami-scheduler-6d94b4bd6f-dsbg6` Pod의 IP와 일치한다. 함께 보이는 `9395` Port는 [Figure 1]의 Metrics 경로와 같이 Service의 `31993` Port를 통해서 HAMi Scheduler가 Prometheus Metric을 제공하는 Port이다.
 
-Webhook은 Pod 생성 요청에서 Pod가 `hami-scheduler-device` ConfigMap에 등록된 Accelerator Resource 이름 ([Shell 1], [Table 2], [Table 3] 등) 중 하나라도 요청하는지 검사하고, 요청하는 경우에만 Pod의 `schedulerName`을 `hami-scheduler`로 변경한다. `schedulerName`이 `default-scheduler`인 Pod (`schedulerName`을 지정하지 않은 경우 포함) 만 변경 대상이며, 다른 Scheduler가 지정된 Pod는 그대로 둔다.
+Webhook은 Pod 생성 요청에서 Pod가 `hami-scheduler-device` ConfigMap에 등록된 Accelerator Resource 이름 ([File 2], [Table 2], [Table 3] 등) 중 하나라도 요청하는지 검사하고, 요청하는 경우에만 Pod의 `schedulerName`을 `hami-scheduler`로 변경한다. `schedulerName`이 `default-scheduler`인 Pod (`schedulerName`을 지정하지 않은 경우 포함) 만 변경 대상이며, 다른 Scheduler가 지정된 Pod는 그대로 둔다.
 
 ### 1.3. Accelerator Scheduling
 
@@ -226,7 +254,7 @@ Webhook은 Pod 생성 요청에서 Pod가 `hami-scheduler-device` ConfigMap에 �
 9. Scheduler Extender는 Pod의 `hami.io/bind-phase` Annotation을 `allocating`으로, `hami.io/bind-time` Annotation을 Bind 시각으로 기록한다.
 10. Scheduler Extender는 kube-apiserver의 Binding API를 호출하여 Pod의 `spec.nodeName`에 선택된 Node 이름을 설정한다.
 
-```yaml {caption="[File 2] Pod에 설정되는 HAMi Annotation", linenos=table}
+```yaml {caption="[File 5] Pod에 설정되는 HAMi Annotation", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -241,7 +269,7 @@ metadata:
     hami.io/bind-time: "1794728527"
 ```
 
-```yaml {caption="[File 3] Node에 설정되는 Lock Annotation", linenos=table}
+```yaml {caption="[File 6] Node에 설정되는 Lock Annotation", linenos=table}
 apiVersion: v1
 kind: Node
 metadata:
@@ -250,18 +278,17 @@ metadata:
     hami.io/mutex.lock: "2026-11-15T16:42:07.123456789+09:00,default,poda"
 ```
 
-[File 2]는 Accelerator Scheduling 과정에서 Scheduler Extender가 Pod에 기록하는 HAMi Annotation을, [File 3]은 Bind 단계에서 Node에 기록하는 `hami.io/mutex.lock` Node Annotation의 예시를 나타내고 있다. Pod Annotation의 `[accelerator]` 부분은 Accelerator별로 달라지며 (예: NVIDIA GPU는 `vgpu`, AMD GPU는 `amd`), [File 2]는 [Figure 1]의 Pod A처럼 Accelerator 2개를 Memory와 Core 사용률 80%로 할당받도록 Scheduling이 완료되고, 아직 Accelerator 할당은 진행되지 않은 상태를 나타낸다. Lock Annotation에는 Lock 시각, Lock을 건 Pod의 Namespace, Pod 이름이 쉼표로 구분되어 기록된다. 각 Annotation의 의미는 다음과 같다.
+[File 5]는 Accelerator Scheduling 과정에서 Scheduler Extender가 Pod에 기록하는 HAMi Annotation을, [File 6]은 Bind 단계에서 Node에 기록하는 `hami.io/mutex.lock` Node Annotation의 예시를 나타내고 있다. Pod Annotation의 `[accelerator]` 부분은 Accelerator별로 달라지며 (예: NVIDIA GPU는 `vgpu`, AMD GPU는 `amd`), [File 5]는 [Figure 1]의 Pod A처럼 Accelerator 2개를 Memory와 Core 사용률 80%로 할당받도록 Scheduling이 완료되고, 아직 Accelerator 할당은 진행되지 않은 상태를 나타낸다. Lock Annotation에는 Lock 시각, Lock을 건 Pod의 Namespace, Pod 이름이 쉼표로 구분되어 기록된다. 각 Annotation의 의미는 다음과 같다.
 
 * **`hami.io/[accelerator]-devices-to-allocate`** : 아직 Container에 할당되지 않은 Accelerator 목록. Scheduling 직후에는 `hami.io/[accelerator]-devices-allocated`와 같은 값이 기록되며, HAMi Device Plugin이 Container에 할당할 때마다 할당을 마친 항목을 지워서 Accelerator 할당 과정이 완료되면 비워진다.
-* **`hami.io/[accelerator]-devices-allocated`** : Scheduler가 최종 선택한 Accelerator 할당 결과. Container별로 할당된 Accelerator 정보가 기록되며, Accelerator 하나의 정보는 `UUID,Type,Memory,Core` 형식이며, Type은 HAMi가 Accelerator 종류를 구분하는 이름 (예: NVIDIA GPU는 `NVIDIA`, AMD GPU는 `AMD`), Memory는 MiB 단위의 크기, Core는 % 단위의 사용률이다. 같은 Container에 할당된 Accelerator 정보는 `:`로 이어지고, 각 Container의 끝은 `;`로 구분된다. Container 이름은 기록되지 않으며, 각 `;` 구간은 Pod spec의 Container 순서 (Init Container 먼저, 이후 일반 Container) 와 대응한다. [File 2]는 하나의 Container에 Accelerator 2개가 할당된 경우이다.
+* **`hami.io/[accelerator]-devices-allocated`** : Scheduler가 최종 선택한 Accelerator 할당 결과. Container별로 할당된 Accelerator 정보가 기록되며, Accelerator 하나의 정보는 `UUID,Type,Memory,Core` 형식이며, Type은 HAMi가 Accelerator 종류를 구분하는 이름 (예: NVIDIA GPU는 `NVIDIA`, AMD GPU는 `AMD`), Memory는 MiB 단위의 크기, Core는 % 단위의 사용률이다. 같은 Container에 할당된 Accelerator 정보는 `:`로 이어지고, 각 Container의 끝은 `;`로 구분된다. Container 이름은 기록되지 않으며, 각 `;` 구간은 Pod spec의 Container 순서 (Init Container 먼저, 이후 일반 Container) 와 대응한다. [File 5]는 하나의 Container에 Accelerator 2개가 할당된 경우이다.
 * **`hami.io/vgpu-node`** : Accelerator가 할당된 Node 이름.
 * **`hami.io/vgpu-time`** : Scheduler Extender가 Node와 Accelerator를 선택한 시각 (Unix Epoch Time, 초 단위).
 * **`hami.io/bind-phase`** : 할당 진행 상태 (`allocating`, `success`, `failed`).
 * **`hami.io/bind-time`** : Bind 수행 시각 (Unix Epoch Time, 초 단위).
 * **`hami.io/mutex.lock`** : Node의 Lock 상태. 값은 `LockTime,Namespace,Pod` 형식이며, LockTime은 Scheduler Extender가 Bind 단계에서 Lock을 건 시각을 나노초 단위의 RFC3339 형식으로 기록한 값이고, Namespace와 Pod는 Lock을 건 Pod를 나타낸다. Annotation이 존재하는 동안 다른 Pod는 같은 Node에 Bind될 수 없으며, HAMi Device Plugin은 이 Namespace와 Pod 이름으로 할당 대상 Pod를 찾는다. Accelerator 할당이 완료되면 Annotation은 Node에서 삭제된다.
 
-```shell {caption="[Shell 3] HAMi Scheduler KubeSchedulerConfiguration 확인"}
-$ kubectl -n kube-system get configmap hami-scheduler -o jsonpath='{.data.config\.yaml}'
+```yaml {caption="[File 7] HAMi Scheduler KubeSchedulerConfiguration", linenos=table}
 apiVersion: kubescheduler.config.k8s.io/v1
 kind: KubeSchedulerConfiguration
 leaderElection:
@@ -298,15 +325,15 @@ extenders:
   ...
 ```
 
-[Shell 3]은 `hami-scheduler` ConfigMap에 저장된 KubeSchedulerConfiguration을 나타내고 있다. `profiles[0].schedulerName: hami-scheduler`는 HAMi Scheduler 내부의 kube-scheduler가 `schedulerName`이 `hami-scheduler`인 Pod만 Scheduling하도록 지정하며, Mutating Webhook이 Pod의 `schedulerName`을 변경하는 값도 바로 이 이름이다. `extenders`에는 Scheduler Extender가 등록된다. `urlPrefix: https://127.0.0.1:9444`는 Scheduler Extender의 접점이며, kube-scheduler와 Extender가 같은 Pod 안의 Sidecar Container로 동작하기 때문에 Loopback으로 호출된다. Extender의 `/filter`, `/bind` 경로는 호출자를 인증하지 않기 때문에, Service로 공개되는 Webhook Port (`9443`) 와 분리된 Loopback 전용 Port (`9444`) 에서만 제공된다.
+[File 7]은 [File 1]의 `hami-scheduler` ConfigMap에 저장된 `KubeSchedulerConfiguration`의 전체 내용을 나타내고 있다. `profiles[0].schedulerName: hami-scheduler`는 HAMi Scheduler 내부의 kube-scheduler가 `schedulerName`이 `hami-scheduler`인 Pod만 Scheduling하도록 지정하며, Mutating Webhook이 Pod의 `schedulerName`을 변경하는 값도 바로 이 이름이다. `extenders`에는 Scheduler Extender가 등록된다. `urlPrefix: https://127.0.0.1:9444`는 Scheduler Extender의 접점이며, kube-scheduler와 Extender가 같은 Pod 안의 Sidecar Container로 동작하기 때문에 Loopback으로 호출된다. Extender의 `/filter`, `/bind` 경로는 호출자를 인증하지 않기 때문에, Service로 공개되는 Webhook Port (`9443`) 와 분리된 Loopback 전용 Port (`9444`) 에서만 제공된다.
 
 `filterVerb`와 `bindVerb`는 Scheduler Framework의 Filter와 Bind 단계에서 Extender를 호출하도록 지정한다. kube-scheduler의 Extender 설정에는 Node 점수 계산을 맡기는 `prioritizeVerb`와 Preemption 판단을 맡기는 `preemptVerb`도 있지만 HAMi는 이용하지 않는다. `prioritizeVerb`가 필요 없는 이유는 Scheduler Extender가 Filter 단계에서 이미 Scheduling 정책에 따라 점수를 계산하여 가장 적합한 Node 하나만 남기기 때문이다. `preemptVerb`가 설정되지 않았기 때문에 kube-scheduler의 Preemption은 Scheduler Extender의 판단 없이 수행된다.
 
-`managedResources`에는 Scheduler Extender가 관리하는 Accelerator Resource가 등록된다. kube-scheduler는 기본적으로 `NodeResourcesFit` Filter Plugin에서 Pod가 요청한 Resource와 Node의 Allocatable을 비교하여 Resource가 부족한 Node를 걸러낸다. 그런데 Accelerator의 Memory 크기와 Core 사용률을 요청하는 Resource는 Node의 Allocatable에 등록되지 않기 때문에, kube-scheduler가 그대로 비교하면 모든 Node가 Resource 부족으로 탈락한다. 따라서 `ignoredByScheduler: true`로 kube-scheduler가 이 Resource들을 비교하지 않도록 하고, Accelerator의 가용량 확인은 Accelerator별 할당 내역을 알고 있는 Scheduler Extender가 담당한다.
+`managedResources`에는 Scheduler Extender가 관리하는 Accelerator Resource가 [File 2]에 정의된 Resource 이름으로 등록된다. kube-scheduler는 기본적으로 `NodeResourcesFit` Filter Plugin에서 Pod가 요청한 Resource와 Node의 Allocatable을 비교하여 Resource가 부족한 Node를 걸러낸다. 그런데 Accelerator의 Memory 크기와 Core 사용률을 요청하는 Resource는 Node의 Allocatable에 등록되지 않기 때문에, kube-scheduler가 그대로 비교하면 모든 Node가 Resource 부족으로 탈락한다. 따라서 `ignoredByScheduler: true`로 kube-scheduler가 이 Resource들을 비교하지 않도록 하고, Accelerator의 가용량 확인은 Accelerator별 할당 내역을 알고 있는 Scheduler Extender가 담당한다.
 
 #### 1.3.1. Scheduling 정책
 
-```yaml {caption="[File 4] Scheduling 정책을 지정하는 Pod Annotation", linenos=table}
+```yaml {caption="[File 8] Scheduling 정책을 지정하는 Pod Annotation", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -315,7 +342,7 @@ metadata:
     hami.io/gpu-scheduler-policy: spread
 ```
 
-[File 4]는 Pod 단위로 Scheduling 정책을 지정하는 Annotation을 나타내고 있다. Scheduling 정책은 Node를 선택하는 **Node Scheduling 정책**과 Node 안에서 Accelerator를 선택하는 **Device Scheduling 정책**으로 구분된다. `binpack` 정책은 이미 할당량이 많은 Node나 Accelerator에 몰아서 할당하여 Accelerator 조각을 최소화하는 정책이고, `spread` 정책은 Node나 Accelerator에 고르게 분산하여 할당하는 정책이다. 기본 정책은 Helm 설정으로 지정하며, Pod에 이 Annotation을 지정하면 해당 Pod에만 다른 정책을 적용할 수 있다. 각 Annotation의 의미는 다음과 같다.
+[File 8]은 Pod 단위로 Scheduling 정책을 지정하는 Annotation을 나타내고 있다. Scheduling 정책은 Node를 선택하는 **Node Scheduling 정책**과 Node 안에서 Accelerator를 선택하는 **Device Scheduling 정책**으로 구분된다. `binpack` 정책은 이미 할당량이 많은 Node나 Accelerator에 몰아서 할당하여 Accelerator 조각을 최소화하는 정책이고, `spread` 정책은 Node나 Accelerator에 고르게 분산하여 할당하는 정책이다. 기본 정책은 Helm 설정으로 지정하며, Pod에 이 Annotation을 지정하면 해당 Pod에만 다른 정책을 적용할 수 있다. 각 Annotation의 의미는 다음과 같다.
 
 * **`hami.io/node-scheduler-policy`** : 해당 Pod의 Node Scheduling 정책. `binpack` 또는 `spread`를 지정하며, Helm 설정의 기본값은 `binpack`이다.
 * **`hami.io/gpu-scheduler-policy`** : 해당 Pod의 Device Scheduling 정책. `binpack`, `spread` 등 Accelerator별로 지원하는 값을 지정하며, Helm 설정의 기본값은 `spread`이다.
@@ -368,7 +395,7 @@ NUMA Refit을 이용하려면 Helm의 `devicePlugin.numaRefit.enabled`와 NUMA T
 
 할당 Annotation을 보호하는 이유는 HAMi Device Plugin이 이 Annotation에 기록된 Accelerator와 제한 값을 그대로 따라서 할당하기 때문이다. 사용자가 할당 Annotation을 직접 지정할 수 있다면 HAMi Scheduler의 할당 내역에 없는 Memory와 Core를 할당받을 수 있다.
 
-반면 Webhook 검증이 적용되지 않는 경우도 있다. [Shell 2]의 `namespaceSelector`와 `objectSelector`에 따라서 `hami.io/webhook: ignore` Label이 붙은 Namespace와 Pod는 Webhook 처리에서 제외되며, `failurePolicy`가 `Ignore`로 설정되어 있기 때문에 Webhook이 응답하지 않으면 Pod는 HAMi Scheduler 지정과 검증 없이 그대로 생성된다.
+반면 Webhook 검증이 적용되지 않는 경우도 있다. [Shell 1]의 `namespaceSelector`와 `objectSelector`에 따라서 `hami.io/webhook: ignore` Label이 붙은 Namespace와 Pod는 Webhook 처리에서 제외되며, `failurePolicy`가 `Ignore`로 설정되어 있기 때문에 Webhook이 응답하지 않으면 Pod는 HAMi Scheduler 지정과 검증 없이 그대로 생성된다.
 
 ## 2. 참조
 

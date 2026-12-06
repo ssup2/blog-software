@@ -30,8 +30,8 @@ However, since the Device Plugin specification only allows limited information s
   * **Driver-level Isolation** : While the hardware itself is shared, the Accelerator Driver tracks and enforces the Memory quota and Core utilization of each Pod. Since the Driver, not the Application, enforces the limits, no separate Library injection is needed, and multiple Instances with quotas can run on one physical Accelerator.
   * **Hardware-level Isolation** : The hardware itself is physically partitioned, creating virtual Accelerators in which each Partition has independent Memory and Cores. The possible configurations are limited to the set of Templates (fixed Memory and Core combinations) predefined by the vendor for each Chip, and one of these Templates is allocated to a Pod. The isolation is the most reliable, but partitioning finer than the Templates is not possible.
 * **Config** : HAMi's settings are managed in three ConfigMaps, and as in the **Config** paths of [Figure 1], each Component is connected to the ConfigMaps it refers to. Each ConfigMap contains the following settings.
-  * **`hami-scheduler` ConfigMap** : Contains the KubeSchedulerConfiguration used by the kube-scheduler inside HAMi Scheduler. The endpoint of the Scheduler Extender that kube-scheduler calls and the Accelerator Resources managed by the Scheduler Extender are defined in this setting.
-  * **`hami-scheduler-device` ConfigMap** : Contains per-Accelerator settings such as the per-Accelerator Resource names and the split count. Since the Scheduler Extender and HAMi Device Plugin refer to it together, the Resource names that the Scheduler Extender recognizes in Pod requests and the Resource names that HAMi Device Plugin registers with kubelet are unified by this setting.
+  * **`hami-scheduler` ConfigMap** : Contains the `KubeSchedulerConfiguration` used by the kube-scheduler inside HAMi Scheduler. The endpoint of the Scheduler Extender that kube-scheduler calls and the Accelerator Resources managed by the Scheduler Extender are defined in this setting.
+  * **`hami-scheduler-device` ConfigMap** : Contains per-Accelerator settings such as the per-Accelerator Resource names and the split count (`deviceSplitCount`). Since the Scheduler Extender and HAMi Device Plugin refer to it together, the Resource names that the Scheduler Extender recognizes in Pod requests and the Resource names that HAMi Device Plugin registers with kubelet are unified by this setting.
   * **`hami-device-plugin` ConfigMap** : Contains the per-Node settings of HAMi Device Plugin. A set of Nodes is selected by Node name or Node Label, and settings different from the common settings can be applied only to the selected Nodes.
 * **Monitoring** : As in the **Metrics** path of [Figure 1], HAMi Scheduler provides the per-Accelerator and per-Pod allocation history on the `9395` Port, and the `vgpu-monitor` Container of HAMi Device Plugin provides the GPU state and the actual GPU usage of each Container on the `9394` Port, as Prometheus Metrics. Since the `vgpu-monitor` Container is included only in the HAMi Device Plugin for NVIDIA GPU, the actual usage Metrics are provided only for NVIDIA GPU.
 
@@ -67,44 +67,72 @@ HAMi Scheduler operates based on the per-Accelerator Resource names defined in t
 
 When a vendor Device Plugin is used, the vendor Plugin is responsible for both Device selection and isolation, so HAMi is involved only in Scheduling. Most isolation layers are at the Driver level handled by the Accelerator Driver, and some also use vendor Library injection (Library level) or Hardware partitioning (Hardware level). In this case, the value HAMi provides is limited to specifying Scheduling policies based on Pod Annotations and operating multiple vendors with one Scheduler, and the core value of HAMi appears when the HAMi Protocol is used.
 
-```shell {caption="[Shell 1] Checking the HAMi ConfigMap settings"}
-$ kubectl -n kube-system get configmap hami-scheduler -o jsonpath='{.data.config\.yaml}'
-apiVersion: kubescheduler.config.k8s.io/v1
-kind: KubeSchedulerConfiguration
-...
-
-$ kubectl -n kube-system get configmap hami-scheduler-device -o jsonpath='{.data.device-config\.yaml}'
-nvidia:
-  resourceCountName: nvidia.com/gpu
-  resourceMemoryName: nvidia.com/gpumem
-  resourceMemoryPercentageName: nvidia.com/gpumem-percentage
-  resourceCoreName: nvidia.com/gpucores
-  resourcePriorityName: nvidia.com/priority
-  ...
-  deviceSplitCount: 10
-  deviceMemoryScaling: 1
-  deviceCoreScaling: 1
-  ...
-cambricon:
-  resourceCountName: cambricon.com/vmlu
-  resourceMemoryName: cambricon.com/mlu.smlu.vmemory
-  resourceCoreName: cambricon.com/mlu.smlu.vcore
-hygon:
-  resourceCountName: hygon.com/hcunum
-  resourceMemoryName: hygon.com/hcumem
-  resourceCoreName: hygon.com/hcucores
-  memoryFactor: 1
-...
-
-$ kubectl -n kube-system get configmap hami-device-plugin -o jsonpath='{.data.config\.json}'
-{
-  "nodeconfig": [
+```yaml {caption="[File 1] hami-scheduler ConfigMap", linenos=table}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hami-scheduler
+  namespace: kube-system
+data:
+  config.yaml: |
+    apiVersion: kubescheduler.config.k8s.io/v1
+    kind: KubeSchedulerConfiguration
     ...
-  ]
-}
 ```
 
-[Shell 1] shows the settings of the three HAMi ConfigMaps. In the `hami-scheduler-device` ConfigMap, the count, Memory, and Core Resource names are defined under each Accelerator Section (`nvidia`, `cambricon`, `hygon`, etc.), and this setting unifies the Resource names that HAMi Device Plugin registers with kubelet and the Resource names that the Scheduler Extender recognizes in Pod requests. In addition to Resource names, each Section also contains per-Accelerator settings such as the split count, and the setting items differ for each Accelerator. The `nodeconfig` of the `hami-device-plugin` ConfigMap contains a list of per-Node settings, which take precedence over the settings of the `hami-scheduler-device` ConfigMap on the selected Nodes.
+```yaml {caption="[File 2] hami-scheduler-device ConfigMap", linenos=table}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hami-scheduler-device
+  namespace: kube-system
+data:
+  device-config.yaml: |
+    nvidia:
+      resourceCountName: nvidia.com/gpu
+      resourceMemoryName: nvidia.com/gpumem
+      resourceMemoryPercentageName: nvidia.com/gpumem-percentage
+      resourceCoreName: nvidia.com/gpucores
+      resourcePriorityName: nvidia.com/priority
+      ...
+      deviceSplitCount: 10
+      deviceMemoryScaling: 1
+      deviceCoreScaling: 1
+      ...
+    cambricon:
+      resourceCountName: cambricon.com/vmlu
+      resourceMemoryName: cambricon.com/mlu.smlu.vmemory
+      resourceCoreName: cambricon.com/mlu.smlu.vcore
+    hygon:
+      resourceCountName: hygon.com/hcunum
+      resourceMemoryName: hygon.com/hcumem
+      resourceCoreName: hygon.com/hcucores
+      memoryFactor: 1
+    ...
+```
+
+```yaml {caption="[File 3] hami-device-plugin ConfigMap", linenos=table}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hami-device-plugin
+  namespace: kube-system
+data:
+  config.json: |
+    {
+      "nodeconfig": [
+        {
+          "name": "gpu-node",
+          "devicesplitcount": 2,
+          ...
+        }
+      ]
+    }
+```
+
+[File 1], [File 2], and [File 3] show examples of the three HAMi ConfigMaps. The `hami-scheduler` ConfigMap in [File 1] contains the `KubeSchedulerConfiguration` used by kube-scheduler. In the `hami-scheduler-device` ConfigMap in [File 2], the count, Memory, and Core Resource names are defined under each Accelerator Section (`nvidia`, `cambricon`, `hygon`, etc.), and this setting unifies the Resource names that HAMi Device Plugin registers with kubelet and the Resource names that the Scheduler Extender recognizes in Pod requests. In addition to Resource names, each Section also contains per-Accelerator settings such as the split count (`deviceSplitCount`), and the setting items differ for each Accelerator.
+
+The `hami-device-plugin` ConfigMap in [File 3] contains, in `nodeconfig`, a list of settings applied to Nodes selected by Node name or Node Label, which take precedence over the settings of the `hami-scheduler-device` ConfigMap on the selected Nodes. [File 3] is an example that sets the split count to 2 only for the `gpu-node` Node, as in the example of [Figure 1].
 
 ### 1.1. Accelerator Registration
 
@@ -112,7 +140,7 @@ $ kubectl -n kube-system get configmap hami-device-plugin -o jsonpath='{.data.co
 
 Accelerator registration is performed by HAMi Device Plugin, which, due to a constraint of the Device Plugin specification, inflates the physical Accelerators on the Node by the split count and registers them with Kubernetes. [Figure 2] shows the Accelerator registration process.
 
-1. HAMi Device Plugin starts running on the Accelerator Node through the `hami-device-plugin` DaemonSet, and reads per-Accelerator settings such as the split count (`deviceSplitCount`) and per-Node settings from the `hami-scheduler-device` ConfigMap and the `hami-device-plugin` ConfigMap.
+1. HAMi Device Plugin starts running on the Accelerator Node through the `hami-device-plugin` DaemonSet, and reads per-Accelerator settings such as the split count (`deviceSplitCount`) and per-Node settings from the `hami-scheduler-device` ConfigMap ([File 2]) and the `hami-device-plugin` ConfigMap ([File 3]).
 2. HAMi Device Plugin discovers the Node's Accelerators to obtain their UUID, Memory size, Core count, and Type.
 3. HAMi Device Plugin creates its own Unix Domain Socket in the `/var/lib/kubelet/device-plugins/` Directory and starts the gRPC Server. The Socket file name differs for each Device Plugin, and NVIDIA GPU uses `nvidia-gpu.sock`.
 4. HAMi Device Plugin sends a `Register()` gRPC request through kubelet's Unix Domain Socket (`/var/lib/kubelet/device-plugins/kubelet.sock`) to register the Plugin itself with kubelet. The request includes the Resource name and the Socket file name created in step 3.
@@ -123,7 +151,7 @@ Accelerator registration is performed by HAMi Device Plugin, which, due to a con
 
 Since the kubelet Device Plugin specification can only deliver limited information such as the ID and Health state of a Device, detailed information such as the Accelerator's Memory size cannot be delivered through the Device Plugin specification. That is, only the Accelerator count is registered in the Node's Allocatable, and the Accelerator's Memory size and Core utilization are not. Therefore, HAMi Device Plugin separately records the detailed information in the `hami.io/node-[accelerator]-register` Node Annotation, and the Scheduler Extender later refers to this Annotation to perform Scheduling. Since the Annotation is updated periodically, changes in the Node's Accelerator state are also reflected in the Scheduler Extender.
 
-```yaml {caption="[File 1] HAMi Annotation set on a Node", linenos=table}
+```yaml {caption="[File 4] HAMi Annotation set on a Node", linenos=table}
 apiVersion: v1
 kind: Node
 metadata:
@@ -132,7 +160,7 @@ metadata:
     hami.io/node-[accelerator]-register: '[{"id":"[UUID-1]","count":2,"devmem":81920,"devcore":100,"type":"[Type]","mode":"hami-core","health":true},{"id":"[UUID-2]","index":1,"count":2,"devmem":81920,"devcore":100,"type":"[Type]","numa":1,"mode":"hami-core","health":true}]'
 ```
 
-[File 1] shows an example of the `hami.io/node-[accelerator]-register` family Annotation that HAMi Device Plugin records on a Node during the Accelerator registration process. One Annotation contains the list of physical Accelerators on the Node, and the Accelerator Suffix changes depending on the kind of Accelerator. Most values are recorded as a JSON array, but some Accelerators use a comma-separated string. The items recorded for each physical Accelerator are as shown in [Table 4].
+[File 4] shows an example of the `hami.io/node-[accelerator]-register` family Annotation that HAMi Device Plugin records on a Node during the Accelerator registration process. One Annotation contains the list of physical Accelerators on the Node, and the Accelerator Suffix changes depending on the kind of Accelerator. Most values are recorded as a JSON array, but some Accelerators use a comma-separated string. The items recorded for each physical Accelerator are as shown in [Table 4].
 
 {{< table caption="[Table 4] Per-Accelerator items in the Node Register Annotation" >}}
 | Item | Meaning | Example Value |
@@ -156,7 +184,7 @@ Accelerators that use vendor Device Plugins ([Table 3]) delegate Accelerator reg
 
 Pods requesting Accelerators must be scheduled by HAMi Scheduler, which manages the allocation history of each Accelerator. So that users do not have to specify `schedulerName` directly for each Pod, HAMi Scheduler's **Mutating Webhook** intercepts Pod creation requests and changes the Pod's Scheduler to HAMi Scheduler.
 
-```shell {caption="[Shell 2] Checking the HAMi Mutating Webhook Configuration and the target hami-scheduler Service"}
+```shell {caption="[Shell 1] Checking the HAMi Mutating Webhook Configuration and the target hami-scheduler Service"}
 $ kubectl get mutatingwebhookconfigurations
 NAME                                   WEBHOOKS   AGE
 hami-webhook                           1          24d
@@ -203,11 +231,11 @@ NAME                              READY   STATUS    RESTARTS   AGE     IP       
 hami-scheduler-6d94b4bd6f-dsbg6   2/2     Running   0          3m40s   10.244.0.24   gpu
 ```
 
-[Shell 2] shows the Mutating Webhook Configuration (`hami-webhook`) used in the Mutating Webhook path of [Figure 1] and the `hami-scheduler` Service that receives Webhook requests. According to `rules`, Pod creation requests (`CREATE`) go through the Webhook, and the requests are delivered to the `/webhook` path (`443` Port) of the `hami-scheduler` Service referenced by `clientConfig.service`.
+[Shell 1] shows the Mutating Webhook Configuration (`hami-webhook`) used in the Mutating Webhook path of [Figure 1] and the `hami-scheduler` Service that receives Webhook requests. According to `rules`, Pod creation requests (`CREATE`) go through the Webhook, and the requests are delivered to the `/webhook` path (`443` Port) of the `hami-scheduler` Service referenced by `clientConfig.service`.
 
 The `443` Port of the Service is connected to the `9443` Port of the `hami-scheduler` Pod, and the Scheduler Extender Container (`vgpu-scheduler-extender`) in this Pod receives the Webhook requests. The Endpoint (`10.244.0.24:9443`) also matches the IP of the `hami-scheduler-6d94b4bd6f-dsbg6` Pod. The `9395` Port shown together is the Port through which HAMi Scheduler provides Prometheus Metrics via the `31993` Port of the Service, as in the Metrics path of [Figure 1].
 
-For a Pod creation request, the Webhook checks whether the Pod requests at least one of the Accelerator Resource names registered in the `hami-scheduler-device` ConfigMap ([Shell 1], [Table 2], [Table 3], etc.), and changes the Pod's `schedulerName` to `hami-scheduler` only if it does. Only Pods whose `schedulerName` is `default-scheduler` (including Pods that do not specify `schedulerName`) are targets of the change, and Pods with another Scheduler specified are left as they are.
+For a Pod creation request, the Webhook checks whether the Pod requests at least one of the Accelerator Resource names registered in the `hami-scheduler-device` ConfigMap ([File 2], [Table 2], [Table 3], etc.), and changes the Pod's `schedulerName` to `hami-scheduler` only if it does. Only Pods whose `schedulerName` is `default-scheduler` (including Pods that do not specify `schedulerName`) are targets of the change, and Pods with another Scheduler specified are left as they are.
 
 ### 1.3. Accelerator Scheduling
 
@@ -226,7 +254,7 @@ For a Pod creation request, the Webhook checks whether the Pod requests at least
 9. The Scheduler Extender records the Pod's `hami.io/bind-phase` Annotation as `allocating` and the `hami.io/bind-time` Annotation as the Bind time.
 10. The Scheduler Extender calls the Binding API of kube-apiserver to set the selected Node name in the Pod's `spec.nodeName`.
 
-```yaml {caption="[File 2] HAMi Annotation set on a Pod", linenos=table}
+```yaml {caption="[File 5] HAMi Annotation set on a Pod", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -241,7 +269,7 @@ metadata:
     hami.io/bind-time: "1794728527"
 ```
 
-```yaml {caption="[File 3] Lock Annotation set on a Node", linenos=table}
+```yaml {caption="[File 6] Lock Annotation set on a Node", linenos=table}
 apiVersion: v1
 kind: Node
 metadata:
@@ -250,18 +278,17 @@ metadata:
     hami.io/mutex.lock: "2026-11-15T16:42:07.123456789+09:00,default,poda"
 ```
 
-[File 2] shows an example of the HAMi Annotations that the Scheduler Extender records on a Pod during Accelerator Scheduling, and [File 3] shows an example of the `hami.io/mutex.lock` Node Annotation recorded on a Node in the Bind phase. The `[accelerator]` part of the Pod Annotations differs for each Accelerator (e.g., `vgpu` for NVIDIA GPU, `amd` for AMD GPU), and [File 2] shows the state in which Scheduling has completed so that, like Pod A in [Figure 1], 2 Accelerators are allocated with 80% Memory and Core utilization, but the Accelerator allocation has not yet been performed. In the Lock Annotation, the Lock time, the Namespace of the Pod holding the Lock, and the Pod name are recorded separated by commas. The meaning of each Annotation is as follows.
+[File 5] shows an example of the HAMi Annotations that the Scheduler Extender records on a Pod during Accelerator Scheduling, and [File 6] shows an example of the `hami.io/mutex.lock` Node Annotation recorded on a Node in the Bind phase. The `[accelerator]` part of the Pod Annotations differs for each Accelerator (e.g., `vgpu` for NVIDIA GPU, `amd` for AMD GPU), and [File 5] shows the state in which Scheduling has completed so that, like Pod A in [Figure 1], 2 Accelerators are allocated with 80% Memory and Core utilization, but the Accelerator allocation has not yet been performed. In the Lock Annotation, the Lock time, the Namespace of the Pod holding the Lock, and the Pod name are recorded separated by commas. The meaning of each Annotation is as follows.
 
 * **`hami.io/[accelerator]-devices-to-allocate`** : The list of Accelerators not yet allocated to Containers. Right after Scheduling, the same value as `hami.io/[accelerator]-devices-allocated` is recorded, and HAMi Device Plugin removes each finished item whenever it allocates to a Container, so it is emptied when the Accelerator allocation process completes.
-* **`hami.io/[accelerator]-devices-allocated`** : The Accelerator allocation result finally selected by the Scheduler. The Accelerator information allocated to each Container is recorded, and the information of one Accelerator has the `UUID,Type,Memory,Core` format, where Type is the name HAMi uses to distinguish the kind of Accelerator (e.g., `NVIDIA` for NVIDIA GPU, `AMD` for AMD GPU), Memory is the size in MiB, and Core is the utilization in %. The Accelerator information allocated to the same Container is joined with `:`, and the end of each Container is delimited with `;`. Container names are not recorded, and each `;` segment corresponds to the Container order in the Pod spec (Init Containers first, then regular Containers). [File 2] is the case where 2 Accelerators are allocated to one Container.
+* **`hami.io/[accelerator]-devices-allocated`** : The Accelerator allocation result finally selected by the Scheduler. The Accelerator information allocated to each Container is recorded, and the information of one Accelerator has the `UUID,Type,Memory,Core` format, where Type is the name HAMi uses to distinguish the kind of Accelerator (e.g., `NVIDIA` for NVIDIA GPU, `AMD` for AMD GPU), Memory is the size in MiB, and Core is the utilization in %. The Accelerator information allocated to the same Container is joined with `:`, and the end of each Container is delimited with `;`. Container names are not recorded, and each `;` segment corresponds to the Container order in the Pod spec (Init Containers first, then regular Containers). [File 5] is the case where 2 Accelerators are allocated to one Container.
 * **`hami.io/vgpu-node`** : The name of the Node to which the Accelerators are allocated.
 * **`hami.io/vgpu-time`** : The time when the Scheduler Extender selected the Node and Accelerators (Unix Epoch Time, in seconds).
 * **`hami.io/bind-phase`** : The allocation progress state (`allocating`, `success`, `failed`).
 * **`hami.io/bind-time`** : The time when Bind was performed (Unix Epoch Time, in seconds).
 * **`hami.io/mutex.lock`** : The Lock state of the Node. The value has the `LockTime,Namespace,Pod` format, where LockTime is the time when the Scheduler Extender acquired the Lock in the Bind phase, recorded in RFC3339 format with nanoseconds, and Namespace and Pod indicate the Pod holding the Lock. While the Annotation exists, other Pods cannot be bound to the same Node, and HAMi Device Plugin uses this Namespace and Pod name to find the Pod to allocate. When the Accelerator allocation completes, the Annotation is deleted from the Node.
 
-```shell {caption="[Shell 3] Checking the HAMi Scheduler KubeSchedulerConfiguration"}
-$ kubectl -n kube-system get configmap hami-scheduler -o jsonpath='{.data.config\.yaml}'
+```yaml {caption="[File 7] HAMi Scheduler KubeSchedulerConfiguration", linenos=table}
 apiVersion: kubescheduler.config.k8s.io/v1
 kind: KubeSchedulerConfiguration
 leaderElection:
@@ -298,15 +325,15 @@ extenders:
   ...
 ```
 
-[Shell 3] shows the KubeSchedulerConfiguration stored in the `hami-scheduler` ConfigMap. `profiles[0].schedulerName: hami-scheduler` specifies that kube-scheduler inside HAMi Scheduler schedules only Pods whose `schedulerName` is `hami-scheduler`, and this is exactly the name to which the Mutating Webhook changes the Pod's `schedulerName`. The Scheduler Extender is registered in `extenders`. `urlPrefix: https://127.0.0.1:9444` is the access point of the Scheduler Extender, and since kube-scheduler and the Extender run as Sidecar Containers in the same Pod, it is called through Loopback. Since the Extender's `/filter` and `/bind` paths do not authenticate callers, they are provided only on a Loopback-only Port (`9444`) separate from the Webhook Port (`9443`) exposed through the Service.
+[File 7] shows the full contents of the `KubeSchedulerConfiguration` stored in the `hami-scheduler` ConfigMap of [File 1]. `profiles[0].schedulerName: hami-scheduler` specifies that kube-scheduler inside HAMi Scheduler schedules only Pods whose `schedulerName` is `hami-scheduler`, and this is exactly the name to which the Mutating Webhook changes the Pod's `schedulerName`. The Scheduler Extender is registered in `extenders`. `urlPrefix: https://127.0.0.1:9444` is the access point of the Scheduler Extender, and since kube-scheduler and the Extender run as Sidecar Containers in the same Pod, it is called through Loopback. Since the Extender's `/filter` and `/bind` paths do not authenticate callers, they are provided only on a Loopback-only Port (`9444`) separate from the Webhook Port (`9443`) exposed through the Service.
 
 `filterVerb` and `bindVerb` specify that the Extender is called in the Filter and Bind phases of the Scheduler Framework. The kube-scheduler Extender settings also include `prioritizeVerb`, which delegates Node scoring, and `preemptVerb`, which delegates Preemption decisions, but HAMi does not use them. `prioritizeVerb` is not needed because the Scheduler Extender already calculates scores according to the Scheduling policy in the Filter phase and leaves only the single most suitable Node. Since `preemptVerb` is not set, kube-scheduler's Preemption is performed without the Scheduler Extender's judgment.
 
-The Accelerator Resources managed by the Scheduler Extender are registered in `managedResources`. By default, kube-scheduler compares the Resources requested by a Pod with the Node's Allocatable in the `NodeResourcesFit` Filter Plugin and filters out Nodes with insufficient Resources. However, the Resources requesting the Accelerator's Memory size and Core utilization are not registered in the Node's Allocatable, so if kube-scheduler compared them as they are, all Nodes would be rejected for insufficient Resources. Therefore, `ignoredByScheduler: true` makes kube-scheduler skip comparing these Resources, and checking the Accelerator's available capacity is handled by the Scheduler Extender, which knows the per-Accelerator allocation history.
+The Accelerator Resources managed by the Scheduler Extender are registered in `managedResources` with the Resource names defined in [File 2]. By default, kube-scheduler compares the Resources requested by a Pod with the Node's Allocatable in the `NodeResourcesFit` Filter Plugin and filters out Nodes with insufficient Resources. However, the Resources requesting the Accelerator's Memory size and Core utilization are not registered in the Node's Allocatable, so if kube-scheduler compared them as they are, all Nodes would be rejected for insufficient Resources. Therefore, `ignoredByScheduler: true` makes kube-scheduler skip comparing these Resources, and checking the Accelerator's available capacity is handled by the Scheduler Extender, which knows the per-Accelerator allocation history.
 
 #### 1.3.1. Scheduling Policy
 
-```yaml {caption="[File 4] Pod Annotations specifying the Scheduling policy", linenos=table}
+```yaml {caption="[File 8] Pod Annotations specifying the Scheduling policy", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -315,7 +342,7 @@ metadata:
     hami.io/gpu-scheduler-policy: spread
 ```
 
-[File 4] shows the Annotations that specify the Scheduling policy per Pod. The Scheduling policy is divided into the **Node Scheduling Policy**, which selects the Node, and the **Device Scheduling Policy**, which selects the Accelerator within the Node. The `binpack` policy minimizes Accelerator fragmentation by packing allocations onto Nodes or Accelerators that already have a large allocation, and the `spread` policy distributes allocations evenly across Nodes or Accelerators. The default policy is set through Helm settings, and specifying these Annotations on a Pod applies a different policy only to that Pod. The meaning of each Annotation is as follows.
+[File 8] shows the Annotations that specify the Scheduling policy per Pod. The Scheduling policy is divided into the **Node Scheduling Policy**, which selects the Node, and the **Device Scheduling Policy**, which selects the Accelerator within the Node. The `binpack` policy minimizes Accelerator fragmentation by packing allocations onto Nodes or Accelerators that already have a large allocation, and the `spread` policy distributes allocations evenly across Nodes or Accelerators. The default policy is set through Helm settings, and specifying these Annotations on a Pod applies a different policy only to that Pod. The meaning of each Annotation is as follows.
 
 * **`hami.io/node-scheduler-policy`** : The Node Scheduling Policy of the Pod. Specify `binpack` or `spread`, and the default value of the Helm settings is `binpack`.
 * **`hami.io/gpu-scheduler-policy`** : The Device Scheduling Policy of the Pod. Specify a value supported by each Accelerator such as `binpack` or `spread`, and the default value of the Helm settings is `spread`.
@@ -368,7 +395,7 @@ The Mutating Webhook path in [Figure 1] is used not only for Pod creation (`CREA
 
 The reason for protecting allocation Annotations is that HAMi Device Plugin allocates by following the Accelerators and limit values recorded in these Annotations as they are. If users could specify allocation Annotations directly, they could obtain Memory and Cores that are not in HAMi Scheduler's allocation history.
 
-On the other hand, there are cases where Webhook validation is not applied. According to `namespaceSelector` and `objectSelector` in [Shell 2], Namespaces and Pods with the `hami.io/webhook: ignore` Label are excluded from Webhook processing, and since `failurePolicy` is set to `Ignore`, if the Webhook does not respond, the Pod is created as it is without HAMi Scheduler assignment and validation.
+On the other hand, there are cases where Webhook validation is not applied. According to `namespaceSelector` and `objectSelector` in [Shell 1], Namespaces and Pods with the `hami.io/webhook: ignore` Label are excluded from Webhook processing, and since `failurePolicy` is set to `Ignore`, if the Webhook does not respond, the Pod is created as it is without HAMi Scheduler assignment and validation.
 
 ## 2. References
 

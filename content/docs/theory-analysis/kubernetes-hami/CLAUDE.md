@@ -11,6 +11,21 @@ HAMi 자체(이기종 AI 가속기 가상화 Middleware)에 포커스를 두고 
 
 ## 문서 구성 및 상태
 
+- **2026-12-06 본문에 [File 1~3] 참조 연결 + deviceSplitCount 병기** (사용자 요청, KR/EN 동시, 미커밋): ① 1.1 등록 1단계의 두
+  ConfigMap에 ([File 2]), ([File 3]) 참조 추가 ② [Shell 2] 설명 첫 문장을 "[File 1]의 `hami-scheduler` ConfigMap에 저장된 …
+  전체 내용"으로 연결 ③ managedResources 문단을 "[File 2]에 정의된 Resource 이름으로 등록된다"로 수정 ④ "분할 개수 같은 … 설정"
+  패턴 2곳(개요 Config bullet, File 설명 문단)에 (`deviceSplitCount`) 병기 — 개요 예시 문단(38, 40행)의 반복 언급은 첫 정의만
+  강조하는 관례대로 평문 유지. ⑤ File 1~3 설명 문단이 길어 [File 3] 앞에서 2문단으로 분리(공통 설정 vs Node별 override 대비 구조).
+  ⑥ [File 1]의 profiles/extenders 발췌가 KubeSchedulerConfiguration 블록과 중복이라 사용자 지적으로 제거 — File 1은 apiVersion/kind
+  골격만 남김. ⑦ 1.3의 KubeSchedulerConfiguration도 Shell(kubectl 출력)에서 yaml 블록 **[File 7]**로 전환(주석 유지, ConfigMap 래퍼
+  없이 내용만) — 기존 [File 7](정책)은 [File 8]로 재번호, Shell은 Webhook [Shell 1] 하나만 남음. KR/EN 블록 8+1개, 참조 수 일치 검증.
+- **2026-12-06 ConfigMap 예시를 [File 1~3] manifest로 전환 + 전체 재번호** (사용자 요청, KR/EN 동시, 미커밋): 통합 Shell(kubectl 출력)을
+  거쳐 최종적으로 ConfigMap별 YAML manifest 3개로 확정 — [File 1] hami-scheduler(KubeSchedulerConfiguration의 profiles/extenders 발췌),
+  [File 2] hami-scheduler-device(기존 device-config 실측 내용), [File 3] hami-device-plugin(nodeconfig에 `gpu-node` 분할 개수 2 예시 —
+  Figure 1 예시 값 원칙에 맞춘 작성 예, 실측 아님. 필드 이름 name/devicesplitcount는 chart values.yaml 기준). 재번호: 기존 File 1~4
+  (Node Anno, Pod Anno, Lock, 정책) → File 4~7, Webhook Shell → [Shell 1], KubeSchedulerConfiguration Shell → [Shell 2].
+  1.1, 1.2, 1.3, 1.5의 참조와 조사([File 4]는, [File 7]은, [Shell 1]은) 모두 갱신, 1.2 Webhook 검사 기준 참조는 [File 2]로.
+  본문의 KubeSchedulerConfiguration 표기는 `code`로 통일(캡션은 평문).
 - **2026-12-06 ConfigMap을 구조에 반영** (사용자 요청, KR/EN 동시): 사용자가 Figure 1에 ConfigMap 3종(`hami-scheduler`,
   `hami-scheduler-device`, `hami-device-plugin`)과 Config 경로(범례 추가)를 그려 넣음(images.pptx 갱신). 이에 맞춰 ① 개요 구성 요소
   목록의 격리 계층 bullet 뒤에 **Config** bullet 신설 — ConfigMap 3종의 역할을 하위 개조식으로 요약(scheduler=KubeSchedulerConfiguration,
