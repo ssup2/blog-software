@@ -6,6 +6,33 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-08 [File 1] 다중 vGPU 배치 서술을 Mode 섹션으로 흡수** (사용자 제안, KR/EN 동시, 미커밋): 개요 [File 1] 문단은
+  "다수 vGPU 요청 가능 + 제한은 vGPU마다 동일" 2문장으로 축소. HAMi-core 배치 규칙(서로 다른 물리 GPU에 하나씩, 정책은 선택만)은
+  1.2.1 장치 정체성 문단 끝에 "따라서 ..."로 병합(규칙-원인 한 곳으로, 개요 중복 해소), MIG의 같은 GPU 배치 가능 문장은
+  1.3 도입 첫 문단 끝에 병합.
+- **2026-12-08 1.1 Test 환경 구축 해체 + 전체 재번호** (사용자 "중복 많음, Test 환경 구축 빼도 될 듯" → 검토 후 해체안 선택, KR/EN 동시, 미커밋):
+  ① 1.1 삭제 — 환경 문단은 1.2(HAMi-core Mode) 도입으로 이동("이 절의 Shell 블록은 모두 이 환경" 범위 한정, MIG 환경 문단과 대칭),
+  [File 2](hami-isolation-test)+[Shell 1]+[File 3](Pod Annotation)은 1.2.1 끝(장치 정체성 문단 뒤, whole GPU [File 5] 앞)으로 이동 —
+  주입 이론 직후 실측이 붙는 배치. [File 1]/[File 2] 연속 중복(사실상 같은 요청 Pod 2개)이 해소 목적.
+  ② 섹션 재번호: 1.2~1.7 → 1.1~1.6 (vGPU 설정, HAMi-core Mode(1.2.1~1.2.3), MIG Mode(1.3.1~1.3.2), GPU 선택, Health Check, EKS Karpenter).
+  ③ File 번호 회전: 구 File 4(Node Annotation)→2, 구 2(isolation-test)→3, 구 3(Pod Annotation)→4. File 1, 5~12와 Shell 전체는 번호 유지.
+  ④ 본문 참조 갱신: "1.1의 환경이 아닌"→"HAMi-core Mode의 Test 환경이 아닌", "1.7에서"→"1.6에서", "1.4.1과 1.4.2"→"1.3.1과 1.3.2",
+  "1.4.2의 [Shell 6]"→"1.3.2의". ⑤ 1.3(MIG) 도입의 Ampere 사전 활성화 해결책 문장("미리 켜두는 것이 안전") 삭제 — 실패 가능성 서술만 남기고
+  해결은 1.6 전담(사용자 선택). ⑥ 기존 조사 오류 "[Shell 8]는"→"[Shell 8]은", "[Shell 9]은"→"[Shell 9]는" 정정.
+  검증: KR/EN 제목 11개, 캡션 순서, 참조 수 일치 확인. 아래 기록들의 섹션/File 번호는 당시 기준.
+- **2026-12-08 1.7에 [File 12] NodeOverlay 예시 추가** (사용자 요청, KR/EN 동시, 미커밋): NodeOverlay 설명 문단을 문제(pre-block)와
+  해설(post-block)로 나누고 사이에 manifest 블록 삽입. 내용은 alpha-kr-dev 실물(karpenter.sh/v1alpha1, capacity nvidia.com/gpumem
+  "327680", requirements instance-type p4d.24xlarge)에서 발췌하되 이름은 내부 클러스터 접두사를 뗀 `gpu-a100-hami-capacity`로.
+  재현용 사본 manifests/mig/nodeoverlay.yaml 추가(실제 적용은 env-charts karpenter node_overlay_capacity 옵션 경유라 drift 주의).
+- **2026-12-08 1.3.1에 vGPU 장치 정체성 문단 추가** (사용자 요청, KR/EN 동시, 미커밋): ld.so.preload 문단 뒤에 "vGPU는 별도 가상 장치가
+  아님" 문단 신설 — 부풀려진 Device ID `<UUID>-<n>`은 kubelet 할당 관리용, `NVIDIA_VISIBLE_DEVICES`에는 물리 GPU UUID가 그대로 전달,
+  Container의 CUDA Device 단위 = 물리 GPU, HAMi-core는 사용량만 제한 → 같은 GPU vGPU 2개는 장치 1개로 보여 구분 불가 = 개요의
+  "Container당 물리 GPU당 vGPU 1개" 규칙의 원인. 근거: Fit의 GPU당 1회 방문(2026-11-27 기록), 부풀림 ID 형식(kubernetes-hami
+  CLAUDE 2026-11-22 기록), Allocate가 Annotation의 GPU UUID를 NVIDIA_VISIBLE_DEVICES로 전달.
+- **2026-12-08 [File 1] 다중 vGPU 배치 문장 풀어쓰기** (사용자 "문장이 잘 이해 안 됨", KR/EN 동시, 미커밋): 압축된 한 문장을
+  연결("`nvidia.com/gpu` 2 이상이면 다수 vGPU 요청 가능") → 규칙("하나의 Container는 하나의 물리 GPU에서 vGPU 최대 하나") →
+  결과("항상 서로 다른 물리 GPU에 하나씩") → 정책 역할("배치 규칙은 못 바꾸고 어느 GPU 선택만 결정") 4문장으로 분해.
+  사실 관계는 기존 2026-11-27 근거(Fit의 GPU당 vGPU 1개, 정책은 정렬 순서만) 그대로, 내용 변경 없음.
 - **2026-12-06 [Table 2] 문단 kubernetes-hami 글과 정합화** (사용자 요청 "수정내용 기반으로 살펴봐줘", KR/EN 동시, 미커밋):
   kubernetes-hami 글에 ConfigMap 3종 구조와 nodeconfig 표기 차이를 추가한 데 맞춰 ① nodeconfig 재정의 기준 "Node 이름과 함께" →
   "Node 이름이나 Node Label과 함께"(실측 MIG 환경도 nodelabelselector 사용) ② 표기 차이 문장 추가("nvidia Section은 `deviceSplitCount`처럼
@@ -237,7 +264,7 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 - `index.md`, `index.en.md` — 문서 본문 (둘 다 draft).
 - `manifests/hami-core/` — HAMi-core Mode(1.3) 재현: hami-isolation-test, hami-wholegpu-test, hami-priority-high/low, matmul-rate.py.
-- `manifests/mig/` — MIG Mode(1.4) 재현: `mig-config8.yaml`(2g ×2 + 3g), `mig-config9.yaml`(1g ×2), `capture.sh`(단계별 Log·상태 수집, `KUBE_CONTEXT` 필요).
+- `manifests/mig/` — MIG Mode(1.4) 재현: `mig-config8.yaml`(2g ×2 + 3g), `mig-config9.yaml`(1g ×2), `capture.sh`(단계별 Log·상태 수집, `KUBE_CONTEXT` 필요), `nodeoverlay.yaml`([File 12] 사본 — 실제 적용은 env-charts 경유).
   (초기 warmup/gpu-admin manifest는 NodeOverlay·userData 자동화로 불필요해져 삭제)
 - `dumps/mig/<step>/` — 단계별 수집 결과. step0-provision(Karpenter gpumem 거부), step1-mig-enable-pending(Ampere MIG pending 실측),
   step2-mig-enable-fix(수동 reset 거부·reboot 진단), step3-config8·step4-config9(MIG Instance 생성/전환), step5-automated(end-to-end 자동화).

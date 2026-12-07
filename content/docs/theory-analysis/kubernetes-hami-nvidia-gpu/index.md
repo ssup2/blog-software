@@ -49,13 +49,92 @@ spec:
         nvidia.com/gpucores: 30
 ```
 
-[File 1]은 3000MiB의 Memory와 30%의 SM 사용률을 갖는 하나의 vGPU를 요청하는 Pod의 예제를 나타내고 있다. HAMi-core Mode에서 하나의 Container가 다수의 vGPU를 요청하면 Scheduling 정책과 관계없이 각 vGPU가 서로 다른 물리 GPU에 배치되며, `binpack`이나 `spread` 같은 Scheduling 정책은 어느 GPU를 선택할지만 결정한다. 반면 MIG Mode에서는 하나의 GPU에 여러 MIG Instance를 생성할 수 있기 때문에 같은 Container의 vGPU가 같은 GPU에 함께 배치될 수 있다. Memory 크기와 SM 사용률 제한은 각 vGPU마다 동일하게 적용된다.
+[File 1]은 3000MiB의 Memory와 30%의 SM 사용률을 갖는 하나의 vGPU를 요청하는 Pod의 예제를 나타내고 있다. `nvidia.com/gpu`를 2 이상으로 지정하면 하나의 Container가 다수의 vGPU를 요청할 수 있으며, Memory 크기와 SM 사용률 제한은 각 vGPU마다 동일하게 적용된다.
 
-### 1.1. Test 환경 구축
+### 1.1. vGPU 설정
 
-Test는 [Kubernetes HAMi 설치 및 vLLM 모델 서빙](https://ssup2.github.io/blog-software/docs/record/kubernetes-hami-vllm-gpu-ubuntu-26.04/) 글에서 구축한 환경을 기반으로 수행한다. `192.168.1.32` 단일 Server에 Nvidia RTX 5060 Ti 16GB GPU 1장이 장착되어 있으며, Kubernetes v1.34.12와 HAMi 2.11.0이 설치되어 있다. 이후 Shell/File 블록은 모두 이 환경에서의 실측 결과이다.
+{{< table caption="[Table 2] 주요 vGPU 설정" >}}
+| 설정 | 용도 (기본값) |
+|---|---|
+| `deviceSplitCount` | 하나의 물리 GPU에 할당할 수 있는 vGPU의 최대 개수 (`10`) |
+| `deviceMemoryScaling` | 물리 Memory 크기 대비 할당 가능한 Memory의 비율 (`1`) |
+| `deviceCoreScaling` | 물리 SM 대비 할당 가능한 SM 사용률의 비율 (`1`) |
+| `operatingmode` | Node의 vGPU 동작 모드. `hami-core`, `mig`, `remote` 중 하나 (`hami-core`) |
+{{< /table >}}
 
-```yaml {caption="[File 2] hami-isolation-test.yaml", linenos=table}
+[Table 2]는 NVIDIA GPU의 주요 vGPU 설정을 나타내고 있다. Cluster 공통 설정은 `hami-scheduler-device` ConfigMap의 `nvidia` Section에 정의하며, Node 단위의 재정의는 `hami-device-plugin` ConfigMap의 `nodeconfig` 목록에 Node 이름이나 Node Label과 함께 정의한다. 같은 설정이라도 `nvidia` Section에서는 `deviceSplitCount`처럼 camelCase로, `nodeconfig`에서는 `devicesplitcount`처럼 소문자로 표기된다. NVIDIA GPU에서는 물리 GPU 개수 × `deviceSplitCount`개의 `nvidia.com/gpu`가 Node의 Allocatable에 등록된다.
+
+`operatingmode`는 Node가 HAMi-core Mode와 MIG Mode 중 어느 방식으로 GPU를 나눌지 결정하며, `remote`는 네트워크를 통해서 다른 Server의 GPU를 이용하는 Mode로 이 글에서는 다루지 않는다. `operatingmode`는 `nodeconfig`에서 Node 이름이나 `nodelabelselector`로 Node 단위로 지정하기 때문에 하나의 Cluster에서 Node마다 다른 Mode를 혼용할 수 있지만, 하나의 Node 안에서 GPU마다 다른 Mode를 지정할 수는 없다. 설정과 Node Label은 HAMi Device Plugin이 시작할 때 읽기 때문에, 변경 후에는 해당 Node의 HAMi Device Plugin을 재시작해야 한다.
+
+`deviceMemoryScaling`을 1보다 크게 설정하면 물리 Memory보다 많은 Memory를 할당하는 초과 할당이 가능한데, vGPU별 Memory 제한은 유지되지만 모든 vGPU가 제한값까지 Memory를 이용하면 물리 GPU의 OOM이 발생할 수 있는 실험적인 기능이다. `deviceCoreScaling`도 1보다 크게 설정하면 물리 SM보다 많은 SM 사용률을 할당할 수 있다. 두 Scaling 설정은 MIG Mode에는 적용되지 않으며, MIG Mode에서는 `deviceSplitCount` 대신 GPU가 수용할 수 있는 MIG Instance의 개수가 공유할 수 있는 Container 수를 제한한다.
+
+{{< table caption="[Table 3] Pod 요청을 보정하는 vGPU 설정" >}}
+| 설정 | 적용 위치 | 동작 (기본값) |
+|---|---|---|
+| `defaultGPUNum` | Mutating Webhook | Container가 GPU Memory나 SM 사용률만 요청하고 GPU 개수를 요청하지 않으면 `nvidia.com/gpu`를 이 값으로 채운다 (`1`) |
+| `defaultMemory` | HAMi Scheduler | Container가 GPU Memory를 요청하지 않았을 때 적용할 Memory 크기 (MiB). `0`이면 GPU Memory 전체를 요청한 것으로 처리한다 (`0`) |
+| `defaultCores` | HAMi Scheduler | Container가 SM 사용률을 요청하지 않았을 때 적용할 SM 사용률 (`0`) |
+| `overwriteEnv` | Mutating Webhook | `true`이면 GPU를 요청하지 않은 Container에 `NVIDIA_VISIBLE_DEVICES=none` 환경 변수를 넣어 GPU가 보이지 않도록 한다 (`false`) |
+| `runtimeClassName` | Mutating Webhook | GPU를 요청하는 Pod에 RuntimeClass가 지정되지 않았으면 Pod의 `spec.runtimeClassName`에 이 값을 넣는다 (`""`) |
+{{< /table >}}
+
+[Table 3]은 Pod의 요청을 보정하는 vGPU 설정을 나타내고 있다. [Table 3]의 설정은 HAMi Device Plugin의 `Allocate()` 응답과는 관계없이, Pod 생성 시 Mutating Webhook이 Pod spec을 변경하거나 Scheduling 시 HAMi Scheduler가 요청량을 계산할 때 적용된다. `runtimeClassName`이 비어 있으면 Kubernetes의 Default RuntimeClass가 이용된다.
+
+```yaml {caption="[File 2] vGPU 설정이 반영된 Node Annotation", linenos=table}
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu
+  annotations:
+    hami.io/node-nvidia-register: '[{"id":"GPU-034026c4-...","count":10,"devmem":16311,"devcore":100,"type":"NVIDIA GeForce RTX 5060 Ti","mode":"hami-core","health":true}]'
+```
+
+[File 2]는 HAMi Device Plugin이 GPU Node에 주기적으로 기록하는 `hami.io/node-nvidia-register` Annotation을 나타내고 있으며, 각 GPU 항목에는 [Table 4]와 같이 [Table 2]의 설정이 반영된 값이 기록된다.
+
+{{< table caption="[Table 4] NVIDIA GPU의 Node Register Annotation 값" >}}
+| 항목 | NVIDIA GPU에서 기록되는 값 |
+|---|---|
+| `id` | NVML로 조회한 GPU UUID |
+| `index` | Node 안에서의 GPU 번호 |
+| `count` | `deviceSplitCount` 값 |
+| `devmem` | 물리 Memory 크기 (MiB) × `deviceMemoryScaling` |
+| `devcore` | `100` × `deviceCoreScaling` (SM 사용률 %, MIG Mode는 `100`) |
+| `type` | NVML로 조회한 GPU 모델 이름 (`NVIDIA` 접두사로 정규화) |
+| `numa` | sysfs로 조회한 GPU의 NUMA Node |
+| `mode` | `operatingmode` 값 (`hami-core`, `mig`, `remote`) |
+| `health` | GPU Health Check 결과 |
+{{< /table >}}
+
+[File 2]의 첫 번째 GPU처럼 `index`와 `numa`가 `0`인 경우에는 JSON에서 생략된다. `devmem`은 Driver가 보고하는 물리 Memory 크기이기 때문에 GPU의 표기 용량보다 조금 작은 값이 기록된다.
+
+### 1.2. HAMi-core Mode
+
+HAMi-core Mode는 `operatingmode`가 `hami-core`인 Node에서 동작하며, HAMi Device Plugin이 Container에 HAMi-core를 주입하고 HAMi-core가 Memory 크기 제한과 SM 사용률 제한을 수행한다.
+
+HAMi-core Mode의 Test는 [Kubernetes HAMi 설치 및 vLLM 모델 서빙](https://ssup2.github.io/blog-software/docs/record/kubernetes-hami-vllm-gpu-ubuntu-26.04/) 글에서 구축한 환경을 기반으로 수행한다. `192.168.1.32` 단일 Server에 Nvidia RTX 5060 Ti 16GB GPU 1장이 장착되어 있으며, Kubernetes v1.34.12와 HAMi 2.11.0이 설치되어 있다. 이 절의 Shell 블록은 모두 이 환경에서의 실측 결과이다.
+
+#### 1.2.1. HAMi-core 주입
+
+Container에는 세 종류의 Library가 필요하며, 종류마다 전달 방식이 다르다.
+
+* **CUDA SDK** (`libcudart.so` 등) : Container Image에 미리 포함되어 있어야 하며, 별도로 전달되지 않는다.
+* **NVIDIA Driver Library** (`libcuda.so`, `libnvidia-ml.so` 등) : **NVIDIA Container Toolkit**이 Host의 Library를 Container에 Mount한다. NVIDIA Device Plugin을 이용할 때와 동일한 방식이다.
+* **HAMi-core** (`libvgpu.so` 등) : HAMi Device Plugin이 Mount할 경로를 지정하면 Container Runtime이 Mount한다. HAMi에만 존재하는 방식이다.
+
+NVIDIA Driver Library의 경우 HAMi Device Plugin은 기본 설정 (`deviceListStrategy: envvar`) 에서 `Allocate()` 응답의 `NVIDIA_VISIBLE_DEVICES` 환경 변수로 할당할 GPU만 알려준다. Container가 생성될 때 NVIDIA Container Toolkit의 Runtime이 이 환경 변수를 읽어서 필요한 Library와 Device 목록을 CDI 명세로 즉석에서 생성하고 (`jit-cdi` Mode), 이를 Container 설정에 반영하여 Mount가 이루어진다.
+
+HAMi-core는 NVIDIA Container Toolkit이 알지 못하는 파일이기 때문에 HAMi Device Plugin이 별도로 처리한다. Mount의 원본은 Host에 존재해야 하므로, HAMi Device Plugin은 시작할 때 `postStart` Hook의 `vgpu-init.sh`로 Image 안의 `libvgpu.so`를 Host의 `/usr/local/vgpu` (Helm `global.gpuHookPath` 기본값 기준) 로 복사하고 `ld.so.preload`를 생성한다. 이후 Pod가 생성되면 HAMi Device Plugin은 `Allocate()` 응답에 다음의 Mount 대상을 지정한다.
+
+* `/usr/local/vgpu/libvgpu.so` : Host의 HAMi-core Library가 읽기 전용으로 Mount되는 경로이다.
+* `/etc/ld.so.preload` : `libvgpu.so`를 먼저 Load하도록 지정하는 Host의 `/usr/local/vgpu/ld.so.preload`가 읽기 전용으로 Mount되는 경로이다.
+* `/usr/local/vgpu` : HAMi-core의 공유 Cache 파일이 위치하는 경로이다. Host의 `/usr/local/vgpu/containers/<Pod UID>_<Container 이름>` Directory가 Container마다 생성되어 Mount된다.
+* `/tmp/vgpulock` : HAMi-core가 이용하는 Lock 파일 경로이다. Host의 같은 경로를 Mount하여 Node의 Container들이 공유한다.
+
+HAMi-core는 `LD_PRELOAD` 환경 변수가 아니라 `/etc/ld.so.preload` 파일로 주입된다. `LD_PRELOAD` 환경 변수는 물려받은 Process에만 적용되기 때문에 App이 자식 Process를 생성하면서 환경 변수를 정리하면 격리가 끊기지만, `/etc/ld.so.preload` 파일은 동적 링커가 모든 Process의 시작 시점에 항상 읽기 때문에 Container 안의 모든 Process에 환경 변수와 무관하게 적용된다.
+
+이 주입 방식에서 vGPU는 Container에 별도의 가상 장치로 보이지 않는다. 부풀려진 vGPU의 Device ID (`<UUID>-<n>`) 는 kubelet의 할당 관리에만 이용되고 `NVIDIA_VISIBLE_DEVICES`에는 물리 GPU의 UUID가 그대로 전달되기 때문에, Container가 인식하는 CUDA Device의 단위는 vGPU가 아니라 물리 GPU이며 HAMi-core는 이 Device의 사용량만 제한한다. 같은 물리 GPU의 vGPU 두 개를 하나의 Container에 할당해도 Container에는 같은 UUID의 Device 하나로 보일 뿐 구분할 수 없으며, 이것이 하나의 Container가 하나의 물리 GPU에서 vGPU를 최대 하나만 할당받는 원인이다. 따라서 하나의 Container가 요청한 다수의 vGPU는 항상 서로 다른 물리 GPU에 하나씩 배치되며, `binpack`이나 `spread` 같은 Scheduling 정책은 이 배치를 바꾸지 않고 어느 물리 GPU들을 선택할지만 결정한다.
+
+```yaml {caption="[File 3] hami-isolation-test.yaml", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -89,11 +168,11 @@ $ kubectl exec hami-isolation-test -- cat /etc/ld.so.preload
 /usr/local/vgpu/libvgpu.so
 ```
 
-[File 2]는 2000MiB Memory와 30% SM 사용률로 제한된 vGPU 하나를 요청하는 Pod 예제이다. `GPU_CORE_UTILIZATION_POLICY=force`로 같은 GPU를 이용하는 다른 Container가 없어도 SM 사용률 제한을 강제하며, 이미지는 CUDA 13.0 PyTorch가 포함된 vLLM 공식 이미지를 재활용한다. Test Node의 GPU를 이용하는 다른 Workload는 측정 동안 중지하였다.
+[File 3]은 2000MiB Memory와 30% SM 사용률로 제한된 vGPU 하나를 요청하는 Test Pod 예제이다. `GPU_CORE_UTILIZATION_POLICY=force`로 같은 GPU를 이용하는 다른 Container가 없어도 SM 사용률 제한을 강제하며, 이미지는 CUDA 13.0 PyTorch가 포함된 vLLM 공식 이미지를 재활용한다. Test Node의 GPU를 이용하는 다른 Workload는 측정 동안 중지하였다.
 
 [Shell 1]은 Pod 생성 후 Container 안의 환경 변수와 Preload 설정을 나타내고 있다. HAMi Device Plugin이 `nvidia.com/gpumem`, `nvidia.com/gpucores` 요청에 맞춰 `CUDA_DEVICE_MEMORY_LIMIT_0`과 `CUDA_DEVICE_SM_LIMIT`을 주입하였고, `/etc/ld.so.preload` 파일에 `libvgpu.so`가 등록된 것을 확인할 수 있다.
 
-```yaml {caption="[File 3] Test Pod에 기록된 HAMi Annotation", linenos=table}
+```yaml {caption="[File 4] Test Pod에 기록된 HAMi Annotation", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -107,86 +186,7 @@ metadata:
     hami.io/vgpu-time: "1795279541"
 ```
 
-[File 3]은 Test Pod에 기록된 HAMi Annotation을 나타내고 있다. NVIDIA GPU는 Annotation 이름의 Accelerator 부분에 초기 구현의 이름인 `vgpu`를 이용하기 때문에 `hami.io/vgpu-devices-allocated` 같은 이름을 쓰며, Accelerator 종류를 나타내는 Type에는 `NVIDIA`가 기록된다. 할당이 완료되었기 때문에 `hami.io/vgpu-devices-to-allocate`에는 Container 구분자만 남아 있고 `hami.io/bind-phase`는 `success`이다. HAMi Device Plugin은 `Allocate()` 시점에 이 Annotation을 읽어서 할당할 GPU와 제한 값을 파악하며, 그 결과가 [Shell 1]의 환경 변수로 주입된 것이다.
-
-### 1.2. vGPU 설정
-
-{{< table caption="[Table 2] 주요 vGPU 설정" >}}
-| 설정 | 용도 (기본값) |
-|---|---|
-| `deviceSplitCount` | 하나의 물리 GPU에 할당할 수 있는 vGPU의 최대 개수 (`10`) |
-| `deviceMemoryScaling` | 물리 Memory 크기 대비 할당 가능한 Memory의 비율 (`1`) |
-| `deviceCoreScaling` | 물리 SM 대비 할당 가능한 SM 사용률의 비율 (`1`) |
-| `operatingmode` | Node의 vGPU 동작 모드. `hami-core`, `mig`, `remote` 중 하나 (`hami-core`) |
-{{< /table >}}
-
-[Table 2]는 NVIDIA GPU의 주요 vGPU 설정을 나타내고 있다. Cluster 공통 설정은 `hami-scheduler-device` ConfigMap의 `nvidia` Section에 정의하며, Node 단위의 재정의는 `hami-device-plugin` ConfigMap의 `nodeconfig` 목록에 Node 이름이나 Node Label과 함께 정의한다. 같은 설정이라도 `nvidia` Section에서는 `deviceSplitCount`처럼 camelCase로, `nodeconfig`에서는 `devicesplitcount`처럼 소문자로 표기된다. NVIDIA GPU에서는 물리 GPU 개수 × `deviceSplitCount`개의 `nvidia.com/gpu`가 Node의 Allocatable에 등록된다.
-
-`operatingmode`는 Node가 HAMi-core Mode와 MIG Mode 중 어느 방식으로 GPU를 나눌지 결정하며, `remote`는 네트워크를 통해서 다른 Server의 GPU를 이용하는 Mode로 이 글에서는 다루지 않는다. `operatingmode`는 `nodeconfig`에서 Node 이름이나 `nodelabelselector`로 Node 단위로 지정하기 때문에 하나의 Cluster에서 Node마다 다른 Mode를 혼용할 수 있지만, 하나의 Node 안에서 GPU마다 다른 Mode를 지정할 수는 없다. 설정과 Node Label은 HAMi Device Plugin이 시작할 때 읽기 때문에, 변경 후에는 해당 Node의 HAMi Device Plugin을 재시작해야 한다.
-
-`deviceMemoryScaling`을 1보다 크게 설정하면 물리 Memory보다 많은 Memory를 할당하는 초과 할당이 가능한데, vGPU별 Memory 제한은 유지되지만 모든 vGPU가 제한값까지 Memory를 이용하면 물리 GPU의 OOM이 발생할 수 있는 실험적인 기능이다. `deviceCoreScaling`도 1보다 크게 설정하면 물리 SM보다 많은 SM 사용률을 할당할 수 있다. 두 Scaling 설정은 MIG Mode에는 적용되지 않으며, MIG Mode에서는 `deviceSplitCount` 대신 GPU가 수용할 수 있는 MIG Instance의 개수가 공유할 수 있는 Container 수를 제한한다.
-
-{{< table caption="[Table 3] Pod 요청을 보정하는 vGPU 설정" >}}
-| 설정 | 적용 위치 | 동작 (기본값) |
-|---|---|---|
-| `defaultGPUNum` | Mutating Webhook | Container가 GPU Memory나 SM 사용률만 요청하고 GPU 개수를 요청하지 않으면 `nvidia.com/gpu`를 이 값으로 채운다 (`1`) |
-| `defaultMemory` | HAMi Scheduler | Container가 GPU Memory를 요청하지 않았을 때 적용할 Memory 크기 (MiB). `0`이면 GPU Memory 전체를 요청한 것으로 처리한다 (`0`) |
-| `defaultCores` | HAMi Scheduler | Container가 SM 사용률을 요청하지 않았을 때 적용할 SM 사용률 (`0`) |
-| `overwriteEnv` | Mutating Webhook | `true`이면 GPU를 요청하지 않은 Container에 `NVIDIA_VISIBLE_DEVICES=none` 환경 변수를 넣어 GPU가 보이지 않도록 한다 (`false`) |
-| `runtimeClassName` | Mutating Webhook | GPU를 요청하는 Pod에 RuntimeClass가 지정되지 않았으면 Pod의 `spec.runtimeClassName`에 이 값을 넣는다 (`""`) |
-{{< /table >}}
-
-[Table 3]은 Pod의 요청을 보정하는 vGPU 설정을 나타내고 있다. [Table 3]의 설정은 HAMi Device Plugin의 `Allocate()` 응답과는 관계없이, Pod 생성 시 Mutating Webhook이 Pod spec을 변경하거나 Scheduling 시 HAMi Scheduler가 요청량을 계산할 때 적용된다. `runtimeClassName`이 비어 있으면 Kubernetes의 Default RuntimeClass가 이용된다.
-
-```yaml {caption="[File 4] vGPU 설정이 반영된 Node Annotation", linenos=table}
-apiVersion: v1
-kind: Node
-metadata:
-  name: gpu
-  annotations:
-    hami.io/node-nvidia-register: '[{"id":"GPU-034026c4-...","count":10,"devmem":16311,"devcore":100,"type":"NVIDIA GeForce RTX 5060 Ti","mode":"hami-core","health":true}]'
-```
-
-[File 4]는 HAMi Device Plugin이 GPU Node에 주기적으로 기록하는 `hami.io/node-nvidia-register` Annotation을 나타내고 있으며, 각 GPU 항목에는 [Table 4]와 같이 [Table 2]의 설정이 반영된 값이 기록된다.
-
-{{< table caption="[Table 4] NVIDIA GPU의 Node Register Annotation 값" >}}
-| 항목 | NVIDIA GPU에서 기록되는 값 |
-|---|---|
-| `id` | NVML로 조회한 GPU UUID |
-| `index` | Node 안에서의 GPU 번호 |
-| `count` | `deviceSplitCount` 값 |
-| `devmem` | 물리 Memory 크기 (MiB) × `deviceMemoryScaling` |
-| `devcore` | `100` × `deviceCoreScaling` (SM 사용률 %, MIG Mode는 `100`) |
-| `type` | NVML로 조회한 GPU 모델 이름 (`NVIDIA` 접두사로 정규화) |
-| `numa` | sysfs로 조회한 GPU의 NUMA Node |
-| `mode` | `operatingmode` 값 (`hami-core`, `mig`, `remote`) |
-| `health` | GPU Health Check 결과 |
-{{< /table >}}
-
-[File 4]의 첫 번째 GPU처럼 `index`와 `numa`가 `0`인 경우에는 JSON에서 생략된다. `devmem`은 Driver가 보고하는 물리 Memory 크기이기 때문에 GPU의 표기 용량보다 조금 작은 값이 기록된다.
-
-### 1.3. HAMi-core Mode
-
-HAMi-core Mode는 `operatingmode`가 `hami-core`인 Node에서 동작하며, HAMi Device Plugin이 Container에 HAMi-core를 주입하고 HAMi-core가 Memory 크기 제한과 SM 사용률 제한을 수행한다.
-
-#### 1.3.1. HAMi-core 주입
-
-Container에는 세 종류의 Library가 필요하며, 종류마다 전달 방식이 다르다.
-
-* **CUDA SDK** (`libcudart.so` 등) : Container Image에 미리 포함되어 있어야 하며, 별도로 전달되지 않는다.
-* **NVIDIA Driver Library** (`libcuda.so`, `libnvidia-ml.so` 등) : **NVIDIA Container Toolkit**이 Host의 Library를 Container에 Mount한다. NVIDIA Device Plugin을 이용할 때와 동일한 방식이다.
-* **HAMi-core** (`libvgpu.so` 등) : HAMi Device Plugin이 Mount할 경로를 지정하면 Container Runtime이 Mount한다. HAMi에만 존재하는 방식이다.
-
-NVIDIA Driver Library의 경우 HAMi Device Plugin은 기본 설정 (`deviceListStrategy: envvar`) 에서 `Allocate()` 응답의 `NVIDIA_VISIBLE_DEVICES` 환경 변수로 할당할 GPU만 알려준다. Container가 생성될 때 NVIDIA Container Toolkit의 Runtime이 이 환경 변수를 읽어서 필요한 Library와 Device 목록을 CDI 명세로 즉석에서 생성하고 (`jit-cdi` Mode), 이를 Container 설정에 반영하여 Mount가 이루어진다.
-
-HAMi-core는 NVIDIA Container Toolkit이 알지 못하는 파일이기 때문에 HAMi Device Plugin이 별도로 처리한다. Mount의 원본은 Host에 존재해야 하므로, HAMi Device Plugin은 시작할 때 `postStart` Hook의 `vgpu-init.sh`로 Image 안의 `libvgpu.so`를 Host의 `/usr/local/vgpu` (Helm `global.gpuHookPath` 기본값 기준) 로 복사하고 `ld.so.preload`를 생성한다. 이후 Pod가 생성되면 HAMi Device Plugin은 `Allocate()` 응답에 다음의 Mount 대상을 지정한다.
-
-* `/usr/local/vgpu/libvgpu.so` : Host의 HAMi-core Library가 읽기 전용으로 Mount되는 경로이다.
-* `/etc/ld.so.preload` : `libvgpu.so`를 먼저 Load하도록 지정하는 Host의 `/usr/local/vgpu/ld.so.preload`가 읽기 전용으로 Mount되는 경로이다.
-* `/usr/local/vgpu` : HAMi-core의 공유 Cache 파일이 위치하는 경로이다. Host의 `/usr/local/vgpu/containers/<Pod UID>_<Container 이름>` Directory가 Container마다 생성되어 Mount된다.
-* `/tmp/vgpulock` : HAMi-core가 이용하는 Lock 파일 경로이다. Host의 같은 경로를 Mount하여 Node의 Container들이 공유한다.
-
-HAMi-core는 `LD_PRELOAD` 환경 변수가 아니라 `/etc/ld.so.preload` 파일로 주입된다. `LD_PRELOAD` 환경 변수는 물려받은 Process에만 적용되기 때문에 App이 자식 Process를 생성하면서 환경 변수를 정리하면 격리가 끊기지만, `/etc/ld.so.preload` 파일은 동적 링커가 모든 Process의 시작 시점에 항상 읽기 때문에 Container 안의 모든 Process에 환경 변수와 무관하게 적용된다.
+[File 4]는 Test Pod에 기록된 HAMi Annotation을 나타내고 있다. NVIDIA GPU는 Annotation 이름의 Accelerator 부분에 초기 구현의 이름인 `vgpu`를 이용하기 때문에 `hami.io/vgpu-devices-allocated` 같은 이름을 쓰며, Accelerator 종류를 나타내는 Type에는 `NVIDIA`가 기록된다. 할당이 완료되었기 때문에 `hami.io/vgpu-devices-to-allocate`에는 Container 구분자만 남아 있고 `hami.io/bind-phase`는 `success`이다. HAMi Device Plugin은 `Allocate()` 시점에 이 Annotation을 읽어서 할당할 GPU와 제한 값을 파악하며, 그 결과가 [Shell 1]의 환경 변수로 주입된 것이다.
 
 ```yaml {caption="[File 5] hami-wholegpu-test.yaml", linenos=table}
 apiVersion: v1
@@ -225,7 +225,7 @@ libvgpu.so
 
 [File 5]는 `nvidia.com/gpu`만 요청하는 Pod이며, [Shell 2]와 같이 GPU의 Memory 전체인 `16311` MiB와 SM 사용률 `100`이 할당된다. `CUDA_DISABLE_CONTROL=true`가 주입되고 `/etc/ld.so.preload`는 Mount되지 않기 때문에, `libvgpu.so` 파일은 Container에 존재하지만 Load되지 않는다.
 
-#### 1.3.2. Memory, SM 사용률 제한
+#### 1.2.2. Memory, SM 사용률 제한
 
 {{< figure caption="[Figure 2] HAMi-core Isolation" src="images/hami-core-isolation.png" width="900px" >}}
 
@@ -307,7 +307,7 @@ vGPU를 할당받은 App Container의 사용량 정보는 HAMi-core가 **Shared 
 
 Cache 파일은 HAMi Device Plugin이 hostPath Volume으로 App Container에 Mount한 경로에 생성되기 때문에 Container 밖에서도 같은 파일을 읽을 수 있으며, `vgpu-monitor`는 Node에 존재하는 vGPU Container들의 Cache 파일을 주기적으로 읽어서 Container별 Memory 사용량과 SM 사용률을 Metric으로 노출한다. 이처럼 HAMi의 제한은 CUDA API 가로채기를 통한 Software Level의 제한이기 때문에 별도의 Hardware 지원 없이 모든 NVIDIA GPU에서 이용할 수 있지만, MIG 같은 Hardware Level의 격리보다는 격리 수준이 낮다.
 
-#### 1.3.3. 우선순위
+#### 1.2.3. 우선순위
 
 HAMi-core Mode에서는 같은 GPU를 공유하는 Container 사이에 **우선순위**를 지정하여, 높은 우선순위의 Container가 GPU를 이용하는 동안 낮은 우선순위의 Container의 Kernel 실행을 멈출 수 있다. 우선순위는 Container의 `resources.limits`에 `nvidia.com/priority: 0`과 같이 Resource로 지정하며, 값이 작을수록 우선순위가 높다. Mutating Webhook은 이 값을 Container의 `CUDA_TASK_PRIORITY` 환경 변수로 변환하고, HAMi-core는 시작할 때 이 값을 Shared Memory Region에 기록한다. 우선순위를 지정하지 않은 Container는 `1`로 기록된다. 우선순위는 다음의 과정으로 적용된다.
 
@@ -386,17 +386,17 @@ low  11:21:23 876 matmul/s
 
 [Shell 5]에서 `CUDA_TASK_PRIORITY` 환경 변수에 각 Pod의 우선순위가 주입된 것을 확인할 수 있다. 낮은 우선순위의 Pod는 혼자 GPU를 이용하는 동안 SM 사용률 제한이 50%임에도 초당 약 880회를 실행하는데, 같은 GPU를 이용하는 다른 Container가 없어 `default` 정책에 따라서 제한이 해제되었기 때문이다. 높은 우선순위의 Pod가 실행을 시작하면 낮은 우선순위의 Pod는 Blocking되어 약 45초 동안 출력이 없으며, 이 동안 높은 우선순위의 Pod는 같은 우선순위의 다른 Container가 없기 때문에 제한 없이 초당 약 875회를 실행한다. 11:21:03의 `85 matmul/s`는 Blocking 전후를 포함한 약 45초 구간의 평균값이며, 높은 우선순위의 Pod가 종료된 후 `vgpu-monitor`의 다음 주기에 Blocking이 해제되어 낮은 우선순위의 Pod는 다시 초당 약 880회를 실행한다.
 
-### 1.4. MIG Mode
+### 1.3. MIG Mode
 
-MIG Mode는 `operatingmode`가 `mig`인 Node에서 동작하며, vGPU 요청에 따라서 MIG Instance를 동적으로 생성하여 할당하는 Dynamic MIG 기능을 이용한다. HAMi-core의 Software Level 제한과 다르게 MIG는 GPU의 SM과 Memory를 Hardware Level에서 격리하기 때문에 더 높은 격리 수준을 제공하며, Pod는 HAMi-core Mode와 동일한 vGPU Resource로 MIG Instance를 요청한다.
+MIG Mode는 `operatingmode`가 `mig`인 Node에서 동작하며, vGPU 요청에 따라서 MIG Instance를 동적으로 생성하여 할당하는 Dynamic MIG 기능을 이용한다. HAMi-core의 Software Level 제한과 다르게 MIG는 GPU의 SM과 Memory를 Hardware Level에서 격리하기 때문에 더 높은 격리 수준을 제공하며, Pod는 HAMi-core Mode와 동일한 vGPU Resource로 MIG Instance를 요청한다. 또한 하나의 GPU에 여러 MIG Instance를 생성할 수 있기 때문에, HAMi-core Mode와 다르게 하나의 Container가 요청한 다수의 vGPU가 같은 GPU에 함께 배치될 수 있다.
 
 Dynamic MIG는 v2.5.0에서 도입되었다. 도입 초기에는 `knownMigGeometries` 설정에 정의된 Geometry (Profile 조합) 단위로 GPU 전체의 MIG 구성을 전환하는 방식이었지만, v2.10.0의 Flexible MIG부터는 Profile 단위의 예약 방식으로 재구성되어 Node의 Cordon 없이 Workload별로 MIG Instance가 생성되고 회수된다. 단 HAMi가 MIG Instance의 생성과 제거를 단독으로 담당해야 하기 때문에, GPU Operator의 MIG Manager나 `mig-parted` 도구를 HAMi와 함께 운용할 수 없다.
 
-NVIDIA Device Plugin은 시작할 때 이미 생성된 MIG Instance를 조회하여 kubelet에 Device로 등록하기 때문에, MIG 구성을 변경하면 Device Plugin을 재시작해야 변경된 Device 목록이 반영된다. 반면 HAMi Device Plugin은 MIG Mode에서도 부모 GPU를 기준으로 만든 vGPU를 kubelet에 등록하고 MIG Instance는 `Allocate()` 처리 중에 생성하여 그 UUID를 Container에 전달하기 때문에, MIG Instance가 생성되고 회수되어도 Device Plugin을 재시작할 필요가 없다. 다만 GPU의 MIG Mode가 꺼져 있으면 HAMi Device Plugin이 첫 할당 시점에 MIG Mode를 직접 켜는데, A100 같은 Ampere GPU는 MIG Mode 변경에 GPU Reset이나 VM 재부팅이 필요할 수 있어 이 경우 할당이 실패한다. 따라서 Ampere GPU에서는 `nvidia-smi -mig 1` 명령어로 MIG Mode를 미리 켜고 GPU Reset까지 완료해 두는 것이 안전하다.
+NVIDIA Device Plugin은 시작할 때 이미 생성된 MIG Instance를 조회하여 kubelet에 Device로 등록하기 때문에, MIG 구성을 변경하면 Device Plugin을 재시작해야 변경된 Device 목록이 반영된다. 반면 HAMi Device Plugin은 MIG Mode에서도 부모 GPU를 기준으로 만든 vGPU를 kubelet에 등록하고 MIG Instance는 `Allocate()` 처리 중에 생성하여 그 UUID를 Container에 전달하기 때문에, MIG Instance가 생성되고 회수되어도 Device Plugin을 재시작할 필요가 없다. 다만 GPU의 MIG Mode가 꺼져 있으면 HAMi Device Plugin이 첫 할당 시점에 MIG Mode를 직접 켜는데, A100 같은 Ampere GPU는 MIG Mode 변경에 GPU Reset이나 VM 재부팅이 필요할 수 있어 이 경우 할당이 실패한다.
 
-MIG Mode의 동작은 1.1의 환경이 아닌 별도의 환경에서 확인한다. A100-SXM4-40GB GPU 8장이 장착된 EKS의 p4d.24xlarge Node를 이용하며, Node가 속한 Node Group은 `group=gpu-a100-hami` Label과 Taint를 가지고 `nodeconfig`에서 이 Label을 매칭하여 `operatingmode`를 `mig`로 지정하였다. A100 40GB GPU의 `migProfileAllowlist` 기본값에는 `1g.5gb`, `2g.10gb`, `3g.20gb`, `4g.20gb`, `7g.40gb` Profile이 정의되어 있다. 이 Node를 Karpenter로 프로비저닝하고 MIG Mode를 켜는 과정은 EKS 특유의 제약이 있어 1.7에서 별도로 다룬다.
+MIG Mode의 동작은 HAMi-core Mode의 Test 환경이 아닌 별도의 환경에서 확인한다. A100-SXM4-40GB GPU 8장이 장착된 EKS의 p4d.24xlarge Node를 이용하며, Node가 속한 Node Group은 `group=gpu-a100-hami` Label과 Taint를 가지고 `nodeconfig`에서 이 Label을 매칭하여 `operatingmode`를 `mig`로 지정하였다. A100 40GB GPU의 `migProfileAllowlist` 기본값에는 `1g.5gb`, `2g.10gb`, `3g.20gb`, `4g.20gb`, `7g.40gb` Profile이 정의되어 있다. 이 Node를 Karpenter로 프로비저닝하고 MIG Mode를 켜는 과정은 EKS 특유의 제약이 있어 1.6에서 별도로 다룬다.
 
-#### 1.4.1. MIG Profile 선택
+#### 1.3.1. MIG Profile 선택
 
 ```yaml {caption="[File 8] MIG Mode를 지정하는 Pod 예제", linenos=table}
 apiVersion: v1
@@ -424,7 +424,7 @@ MIG Instance는 GPU의 Memory Slice 위에 생성되며, MIG Profile마다 생�
 
 HAMi Scheduler는 HAMi Device Plugin이 NVML로 조회하여 등록한 위치 목록 중에서, GPU를 두 절반으로 나누어 작은 Profile은 한쪽 절반의 바깥쪽부터 채우고 다른 절반은 절반 크기의 Profile을 위해 비워 두는 방향으로 위치를 선택한다. 예를 들어 빈 A100 40GB GPU에 `1g.5gb`나 `2g.10gb`를 먼저 생성하면 위치 0에 배치되기 때문에 이후에도 위치 4에 `3g.20gb`를 생성할 수 있지만, 위치 0에서만 시작할 수 있는 `4g.20gb`는 생성할 수 없다.
 
-#### 1.4.2. MIG Instance 할당
+#### 1.3.2. MIG Instance 할당
 
 {{< figure caption="[Figure 3] Dynamic MIG Allocation Process" src="images/hami-nvidia-dynamic-mig.png" width="900px" >}}
 
@@ -550,7 +550,7 @@ $ kubectl logs -n addon-hami ds/hami-device-plugin -c device-plugin | grep -E 'm
 
 HAMi Device Plugin의 Log는 이 과정을 세 종류의 Record로 보여준다. `mig-2g-b`가 삭제되자 그 `2g.10gb` Instance는 즉시 제거되지 않고 `cached released MIG allocation`으로 Idle 상태가 되며, 이후 `1g.5gb` 예약이 겹치는 위치를 요구하자 `reclaimed idle MIG allocation under placement pressure`로 Idle Instance를 제거한 뒤 `created scheduler-reserved MIG allocation`으로 `1g.5gb` 2개를 생성한다. 이처럼 Flexible MIG는 Node를 Cordon하거나 GPU 전체의 MIG 구성을 다시 만들지 않고, 비워진 Slice 위치에서만 MIG Instance를 Workload 단위로 교체한다.
 
-### 1.5. GPU 선택
+### 1.4. GPU 선택
 
 HAMi는 Pod Annotation을 통해서 vGPU가 배치될 물리 GPU를 제어하는 기능을 제공한다. 다음의 Annotation을 통해서 GPU의 Type과 UUID를 지정하거나 제외할 수 있다.
 
@@ -581,7 +581,7 @@ spec:
 
 다수의 GPU를 요청하는 Workload를 위한 Topology 기반의 GPU 선택도 v2.7.0부터 제공된다. HAMi Device Plugin에 `ENABLE_TOPOLOGY_SCORE` 환경 변수를 활성화하면 NVML을 통해서 GPU 쌍 사이의 연결 방식 (NVLink, PCIe) 을 점수화하여 Node의 `hami.io/node-nvidia-score` Annotation에 기록하고, Pod의 `hami.io/gpu-scheduler-policy` Annotation에 `topology-aware`를 명시하면 NVLink로 연결된 GPU 집합을 우선적으로 선택하여 GPU 간 통신 성능을 보장한다.
 
-### 1.6. GPU Health Check
+### 1.5. GPU Health Check
 
 HAMi Device Plugin은 NVIDIA Device Plugin의 Health Check 구현을 이어받아 NVML Event로 GPU 장애를 감지한다. **Xid** (NVIDIA Driver가 보고하는 GPU 오류 번호) Critical Error Event가 발생하면 해당 GPU를 `Unhealthy`로 표시하며, ECC Event도 구독하지만 `Unhealthy` 판정에는 이용하지 않는다. NVML Event 등록에 실패한 GPU도 `Unhealthy`로 표시되고, Event 대기 자체가 실패하면 모든 GPU가 `Unhealthy`로 표시된다.
 
@@ -589,11 +589,28 @@ Xid `13`, `31`, `43`, `45`, `68`, `109`는 GPU 장애가 아닌 Application 오�
 
 `Unhealthy`로 표시된 GPU를 `Healthy`로 되돌리는 경로는 존재하지 않기 때문에, GPU가 복구되어도 HAMi Device Plugin Pod를 재시작해야 다시 이용할 수 있다. 또한 Health Check는 GPU의 할당만 막을 뿐, 이미 해당 GPU를 이용 중인 Pod를 종료하지는 않는다.
 
-### 1.7. EKS Karpenter 환경 구성
+### 1.6. EKS Karpenter 환경 구성
 
-1.4.1과 1.4.2의 MIG Mode Test는 MIG Mode가 켜진 Node를 전제로 하는데, Karpenter로 GPU Node를 프로비저닝하는 EKS 환경에서는 그 Node를 준비하기 위한 두 가지 사전 작업이 필요하다. 하나는 vGPU Resource만 요청하는 Pod으로도 Node가 프로비저닝되도록 하는 것이고, 다른 하나는 Node 부팅 시점에 GPU의 MIG Mode를 켜 두는 것이다.
+1.3.1과 1.3.2의 MIG Mode Test는 MIG Mode가 켜진 Node를 전제로 하는데, Karpenter로 GPU Node를 프로비저닝하는 EKS 환경에서는 그 Node를 준비하기 위한 두 가지 사전 작업이 필요하다. 하나는 vGPU Resource만 요청하는 Pod으로도 Node가 프로비저닝되도록 하는 것이고, 다른 하나는 Node 부팅 시점에 GPU의 MIG Mode를 켜 두는 것이다.
 
-Karpenter는 Pending Pod의 Resource 요청을 Instance Type의 capacity와 비교하여 Node를 프로비저닝하는데, `nvidia.com/gpumem` 같은 HAMi의 확장 Resource는 Karpenter가 모르는 Resource이기 때문에 이를 요청하는 Pod만으로는 Node 생성이 시작되지 않는다 (`no instance type has enough resources`). Karpenter의 **NodeOverlay**로 해당 Instance Type의 capacity에 `nvidia.com/gpumem`을 주입하면 (A100 40GB × 8 = `327680`), Scheduling 시뮬레이션이 요청을 수용하여 vGPU Resource만 요청하는 Pod으로도 Node가 프로비저닝된다. capacity는 Scheduling 시뮬레이션에만 쓰이고 실제 Node의 Allocatable과는 무관하다.
+Karpenter는 Pending Pod의 Resource 요청을 Instance Type의 capacity와 비교하여 Node를 프로비저닝하는데, `nvidia.com/gpumem` 같은 HAMi의 확장 Resource는 Karpenter가 모르는 Resource이기 때문에 이를 요청하는 Pod만으로는 Node 생성이 시작되지 않는다 (`no instance type has enough resources`).
+
+```yaml {caption="[File 12] vGPU Resource 프로비저닝을 위한 Karpenter NodeOverlay", linenos=table}
+apiVersion: karpenter.sh/v1alpha1
+kind: NodeOverlay
+metadata:
+  name: gpu-a100-hami-capacity
+spec:
+  capacity:
+    nvidia.com/gpumem: "327680"
+  requirements:
+  - key: node.kubernetes.io/instance-type
+    operator: In
+    values:
+    - p4d.24xlarge
+```
+
+[File 12]는 이 문제를 해결하는 Karpenter의 **NodeOverlay** 예시를 나타내고 있다. p4d.24xlarge Instance Type의 capacity에 A100 40GB 8장 분량의 `nvidia.com/gpumem` (40960 × 8 = `327680`) 을 주입하여, Scheduling 시뮬레이션이 vGPU Resource 요청을 수용하고 Node를 프로비저닝하도록 한다. capacity는 Scheduling 시뮬레이션에만 쓰이고 실제 Node의 Allocatable과는 무관하다.
 
 ```shell {caption="[Shell 8] MIG Mode가 꺼진 Node에서 MIG Instance 할당이 실패하는 모습"}
 $ kubectl describe pod mig-2g-a
@@ -605,7 +622,7 @@ $ kubectl logs -n addon-hami ds/hami-device-plugin -c device-plugin | grep 'MIG 
 I1123 15:06:11.062891   39735 server.go:918] "periodic MIG reconciliation skipped" err="restore MIG instances during initialization: gpu 0 MIG enable is pending (current=0 pending=1): MIG mode change requires a GPU reset or VM reboot. ..."
 ```
 
-[Shell 8]는 MIG Mode가 꺼진 상태로 부팅된 Node에서 MIG Instance를 요청하는 Pod를 적용한 결과이다. GPU의 MIG Mode가 꺼져 있으면 HAMi Device Plugin이 첫 할당 시점에 MIG Mode를 직접 켜는데, HAMi Scheduler의 Binding까지는 성공하지만 kubelet의 `Allocate()`에서 MIG Mode를 켜다 실패하여 Pod가 거부된다. HAMi Device Plugin은 NVML의 `SetMigMode`로 MIG Mode를 pending 상태까지 걸어 두지만 GPU Reset은 직접 수행하지 못하는데, 자신과 `vgpu-monitor`가 NVML Handle을 쥐고 있는 데다 NVSwitch 시스템에서는 Fabric Manager를 중지하고 GPU 전체를 함께 Reset해야 하기 때문이다.
+[Shell 8]은 MIG Mode가 꺼진 상태로 부팅된 Node에서 MIG Instance를 요청하는 Pod를 적용한 결과이다. GPU의 MIG Mode가 꺼져 있으면 HAMi Device Plugin이 첫 할당 시점에 MIG Mode를 직접 켜는데, HAMi Scheduler의 Binding까지는 성공하지만 kubelet의 `Allocate()`에서 MIG Mode를 켜다 실패하여 Pod가 거부된다. HAMi Device Plugin은 NVML의 `SetMigMode`로 MIG Mode를 pending 상태까지 걸어 두지만 GPU Reset은 직접 수행하지 못하는데, 자신과 `vgpu-monitor`가 NVML Handle을 쥐고 있는 데다 NVSwitch 시스템에서는 Fabric Manager를 중지하고 GPU 전체를 함께 Reset해야 하기 때문이다.
 
 이 문제는 Node Group의 userData에 GPU를 이용하는 Process가 없는 부팅 시점에 `nvidia-smi -mig 1`로 전체 GPU의 MIG Mode를 켜는 Script를 추가하여 해결한다. A100 같은 Ampere GPU는 MIG Mode 변경에 GPU Reset이 필요한데, EC2에서는 `nvidia-smi --gpu-reset`이 다른 Client가 GPU를 이용 중이라는 이유로 거부되기 때문에 Reset 대신 Node를 재부팅하여 변경을 적용한다. MIG Mode는 재부팅 후에도 유지되고, cloud-init의 user script는 Instance당 1회만 실행되기 때문에 재부팅 Loop는 발생하지 않는다. Hopper 세대부터는 MIG Mode 전환에 GPU Reset이 필요하지 않기 때문에, 이러한 사전 활성화는 Ampere 세대에만 필요하다.
 
@@ -622,7 +639,7 @@ reboot   system boot  6.12.115-140.210 Mon Nov 23 16:50   still running
 reboot   system boot  6.12.115-140.210 Mon Nov 23 16:49 - 16:50  (00:01)
 ```
 
-[Shell 9]은 위의 userData Script가 적용된 Node를 나타내고 있다. Instance는 16:49에 최초로 부팅되어 user script가 MIG Mode를 켜고 재부팅하였고, 16:50에 다시 부팅되면서 8장의 GPU가 모두 `Enabled`로 활성화되었다. 이 Node에서는 [Shell 8]의 할당 실패 없이 MIG Instance 요청 Pod가 곧바로 배치되어, 1.4.2의 [Shell 6]과 [Shell 7]의 Test를 수행할 수 있다.
+[Shell 9]는 위의 userData Script가 적용된 Node를 나타내고 있다. Instance는 16:49에 최초로 부팅되어 user script가 MIG Mode를 켜고 재부팅하였고, 16:50에 다시 부팅되면서 8장의 GPU가 모두 `Enabled`로 활성화되었다. 이 Node에서는 [Shell 8]의 할당 실패 없이 MIG Instance 요청 Pod가 곧바로 배치되어, 1.3.2의 [Shell 6]과 [Shell 7]의 Test를 수행할 수 있다.
 
 ## 2. 참조
 

@@ -1,0 +1,12 @@
+apiVersion: karpenter.sh/v1alpha1
+kind: NodeOverlay
+metadata:
+  name: gpu-a100-hami-capacity
+spec:
+  capacity:
+    nvidia.com/gpumem: "327680"
+  requirements:
+  - key: node.kubernetes.io/instance-type
+    operator: In
+    values:
+    - p4d.24xlarge
