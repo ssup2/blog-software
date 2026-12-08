@@ -54,15 +54,17 @@ spec:
 ### 1.1. vGPU Settings
 
 {{< table caption="[Table 2] Major vGPU settings" >}}
-| Setting | Purpose (Default) |
-|---|---|
-| `deviceSplitCount` | Maximum number of vGPUs that can be allocated on one physical GPU (`10`) |
-| `deviceMemoryScaling` | Ratio of allocatable Memory to physical Memory size (`1`) |
-| `deviceCoreScaling` | Ratio of allocatable SM utilization to physical SMs (`1`) |
-| `operatingmode` | vGPU operating Mode of the Node. One of `hami-core`, `mig`, `remote` (`hami-core`) |
+| Setting | ConfigMap | Purpose (Default) |
+|---|---|---|
+| `deviceSplitCount` | `hami-scheduler-device`, `hami-device-plugin` | Maximum number of vGPUs that can be allocated on one physical GPU (`10`) |
+| `deviceMemoryScaling` | `hami-scheduler-device`, `hami-device-plugin` | Ratio of allocatable Memory to physical Memory size (`1`) |
+| `deviceCoreScaling` | `hami-scheduler-device`, `hami-device-plugin` | Ratio of allocatable SM utilization to physical SMs (`1`) |
+| `operatingmode` | `hami-device-plugin` | vGPU operating Mode of the Node. One of `hami-core`, `mig`, `remote` (`hami-core`) |
 {{< /table >}}
 
-[Table 2] shows the major vGPU settings of NVIDIA GPU. Cluster-wide settings are defined in the `nvidia` Section of the `hami-scheduler-device` ConfigMap, and per-Node overrides are defined with the Node name or Node Label in the `nodeconfig` list of the `hami-device-plugin` ConfigMap. Even for the same setting, the `nvidia` Section uses camelCase such as `deviceSplitCount`, while `nodeconfig` uses lowercase such as `devicesplitcount`. For NVIDIA GPU, the number of physical GPUs × `deviceSplitCount` of `nvidia.com/gpu` is registered in the Node's Allocatable.
+[Table 2] shows the major vGPU settings of NVIDIA GPU. Cluster-wide settings are defined in the `nvidia` Section of the `hami-scheduler-device` ConfigMap, and per-Node overrides are defined with the Node name or Node Label in the `nodeconfig` list of the `hami-device-plugin` ConfigMap. For settings that exist in both ConfigMaps, the `nodeconfig` value takes precedence on the selected Nodes, so even if `deviceSplitCount` in the `nvidia` Section is 10, a Node where `nodeconfig` specifies 2 applies 2. Even for the same setting, the `nvidia` Section uses camelCase such as `deviceSplitCount`, while `nodeconfig` uses lowercase such as `devicesplitcount`.
+
+Since HAMi Device Plugin creates `deviceSplitCount` Device IDs per physical GPU and registers them with kubelet, for NVIDIA GPU, the number of physical GPUs × `deviceSplitCount` of `nvidia.com/gpu` is registered in the Node's Allocatable. Once the number of vGPUs placed on a physical GPU reaches `deviceSplitCount`, no new vGPU is placed on that GPU even if its Memory and SM utilization still have headroom.
 
 `operatingmode` decides whether the Node divides GPUs in HAMi-core Mode or MIG Mode, and `remote` is a Mode that uses GPUs of other Servers over the network, which this post does not cover. Since `operatingmode` is specified per Node in `nodeconfig` by Node name or `nodelabelselector`, different Nodes in one Cluster can use different Modes, but different Modes cannot be specified for GPUs within one Node. Since HAMi Device Plugin reads the settings and Node Labels when it starts, the HAMi Device Plugin on the Node must be restarted after changing them.
 
@@ -89,8 +91,6 @@ metadata:
     hami.io/node-nvidia-register: '[{"id":"GPU-034026c4-...","count":10,"devmem":16311,"devcore":100,"type":"NVIDIA GeForce RTX 5060 Ti","mode":"hami-core","health":true}]'
 ```
 
-[File 2] shows the `hami.io/node-nvidia-register` Annotation that HAMi Device Plugin periodically records on GPU Nodes, and each GPU entry records values reflecting the settings in [Table 2] as shown in [Table 4].
-
 {{< table caption="[Table 4] Node Register Annotation values for NVIDIA GPU" >}}
 | Item | Value recorded for NVIDIA GPU |
 |---|---|
@@ -105,7 +105,7 @@ metadata:
 | `health` | GPU Health Check result |
 {{< /table >}}
 
-As with the first GPU in [File 2], `index` and `numa` are omitted from the JSON when they are `0`. Since `devmem` is the physical Memory size reported by the Driver, a value slightly smaller than the GPU's labeled capacity is recorded.
+[File 2] shows the `hami.io/node-nvidia-register` Annotation that HAMi Device Plugin periodically records on GPU Nodes, and each GPU entry records values reflecting the settings in [Table 2] as shown in [Table 4]. As with the first GPU in [File 2], `index` and `numa` are omitted from the JSON when they are `0`. Since `devmem` is the physical Memory size reported by the Driver, a value slightly smaller than the GPU's labeled capacity is recorded.
 
 ### 1.2. HAMi-core Mode
 
@@ -121,7 +121,7 @@ A Container needs three kinds of Libraries, and each kind is delivered different
 * **NVIDIA Driver Library** (`libcuda.so`, `libnvidia-ml.so`, etc.) : **NVIDIA Container Toolkit** mounts the Host's Libraries into the Container. This is the same as when using NVIDIA Device Plugin.
 * **HAMi-core** (`libvgpu.so`, etc.) : When HAMi Device Plugin specifies the paths to mount, the Container Runtime mounts them. This method exists only in HAMi.
 
-For the NVIDIA Driver Library, with the default setting (`deviceListStrategy: envvar`), HAMi Device Plugin only indicates the GPUs to allocate through the `NVIDIA_VISIBLE_DEVICES` environment variable in the `Allocate()` response. When the Container is created, the NVIDIA Container Toolkit Runtime reads this environment variable, generates a CDI specification of the required Libraries and Devices on the fly (`jit-cdi` Mode), and applies it to the Container configuration so that the mounts take place.
+For the NVIDIA Driver Library, HAMi Device Plugin does not specify the Mount directly, and with the default setting `deviceListStrategy: envvar`, it only puts the GPUs to allocate in the `NVIDIA_VISIBLE_DEVICES` environment variable of the `Allocate()` response. When the Container is created, the NVIDIA Container Toolkit Runtime reads this environment variable, generates a CDI specification of the required Libraries and Devices on the fly (`jit-cdi` Mode), and applies it to the Container configuration so that the mounts take place.
 
 Since HAMi-core is a file that NVIDIA Container Toolkit does not know about, HAMi Device Plugin handles it separately. Since the mount source must exist on the Host, HAMi Device Plugin copies `libvgpu.so` in the Image to the Host's `/usr/local/vgpu` (based on the Helm `global.gpuHookPath` default) with `vgpu-init.sh` in the `postStart` Hook when it starts, and creates `ld.so.preload`. Later, when a Pod is created, HAMi Device Plugin specifies the following mount targets in the `Allocate()` response.
 

@@ -54,15 +54,17 @@ spec:
 ### 1.1. vGPU 설정
 
 {{< table caption="[Table 2] 주요 vGPU 설정" >}}
-| 설정 | 용도 (기본값) |
-|---|---|
-| `deviceSplitCount` | 하나의 물리 GPU에 할당할 수 있는 vGPU의 최대 개수 (`10`) |
-| `deviceMemoryScaling` | 물리 Memory 크기 대비 할당 가능한 Memory의 비율 (`1`) |
-| `deviceCoreScaling` | 물리 SM 대비 할당 가능한 SM 사용률의 비율 (`1`) |
-| `operatingmode` | Node의 vGPU 동작 모드. `hami-core`, `mig`, `remote` 중 하나 (`hami-core`) |
+| 설정 | ConfigMap | 용도 (기본값) |
+|---|---|---|
+| `deviceSplitCount` | `hami-scheduler-device`, `hami-device-plugin` | 하나의 물리 GPU에 할당할 수 있는 vGPU의 최대 개수 (`10`) |
+| `deviceMemoryScaling` | `hami-scheduler-device`, `hami-device-plugin` | 물리 Memory 크기 대비 할당 가능한 Memory의 비율 (`1`) |
+| `deviceCoreScaling` | `hami-scheduler-device`, `hami-device-plugin` | 물리 SM 대비 할당 가능한 SM 사용률의 비율 (`1`) |
+| `operatingmode` | `hami-device-plugin` | Node의 vGPU 동작 모드. `hami-core`, `mig`, `remote` 중 하나 (`hami-core`) |
 {{< /table >}}
 
-[Table 2]는 NVIDIA GPU의 주요 vGPU 설정을 나타내고 있다. Cluster 공통 설정은 `hami-scheduler-device` ConfigMap의 `nvidia` Section에 정의하며, Node 단위의 재정의는 `hami-device-plugin` ConfigMap의 `nodeconfig` 목록에 Node 이름이나 Node Label과 함께 정의한다. 같은 설정이라도 `nvidia` Section에서는 `deviceSplitCount`처럼 camelCase로, `nodeconfig`에서는 `devicesplitcount`처럼 소문자로 표기된다. NVIDIA GPU에서는 물리 GPU 개수 × `deviceSplitCount`개의 `nvidia.com/gpu`가 Node의 Allocatable에 등록된다.
+[Table 2]는 NVIDIA GPU의 주요 vGPU 설정을 나타내고 있다. Cluster 공통 설정은 `hami-scheduler-device` ConfigMap의 `nvidia` Section에 정의하며, Node 단위의 재정의는 `hami-device-plugin` ConfigMap의 `nodeconfig` 목록에 Node 이름이나 Node Label과 함께 정의한다. 두 ConfigMap에 모두 존재하는 설정은 선택된 Node에서 `nodeconfig`의 값이 우선 적용되어, `nvidia` Section의 `deviceSplitCount`가 10이어도 `nodeconfig`에서 2로 지정한 Node에서는 2가 적용된다. 같은 설정이라도 `nvidia` Section에서는 `deviceSplitCount`처럼 camelCase로, `nodeconfig`에서는 `devicesplitcount`처럼 소문자로 표기된다.
+
+HAMi Device Plugin은 물리 GPU마다 `deviceSplitCount`개의 Device ID를 생성해 kubelet에 등록하기 때문에, NVIDIA GPU에서는 물리 GPU 개수 × `deviceSplitCount`개의 `nvidia.com/gpu`가 Node의 Allocatable에 등록된다. 물리 GPU에 배치된 vGPU 개수가 `deviceSplitCount`에 도달하면 Memory와 SM 사용률에 여유가 남아 있어도 해당 GPU에는 새로운 vGPU가 배치되지 않는다.
 
 `operatingmode`는 Node가 HAMi-core Mode와 MIG Mode 중 어느 방식으로 GPU를 나눌지 결정하며, `remote`는 네트워크를 통해서 다른 Server의 GPU를 이용하는 Mode로 이 글에서는 다루지 않는다. `operatingmode`는 `nodeconfig`에서 Node 이름이나 `nodelabelselector`로 Node 단위로 지정하기 때문에 하나의 Cluster에서 Node마다 다른 Mode를 혼용할 수 있지만, 하나의 Node 안에서 GPU마다 다른 Mode를 지정할 수는 없다. 설정과 Node Label은 HAMi Device Plugin이 시작할 때 읽기 때문에, 변경 후에는 해당 Node의 HAMi Device Plugin을 재시작해야 한다.
 
@@ -89,8 +91,6 @@ metadata:
     hami.io/node-nvidia-register: '[{"id":"GPU-034026c4-...","count":10,"devmem":16311,"devcore":100,"type":"NVIDIA GeForce RTX 5060 Ti","mode":"hami-core","health":true}]'
 ```
 
-[File 2]는 HAMi Device Plugin이 GPU Node에 주기적으로 기록하는 `hami.io/node-nvidia-register` Annotation을 나타내고 있으며, 각 GPU 항목에는 [Table 4]와 같이 [Table 2]의 설정이 반영된 값이 기록된다.
-
 {{< table caption="[Table 4] NVIDIA GPU의 Node Register Annotation 값" >}}
 | 항목 | NVIDIA GPU에서 기록되는 값 |
 |---|---|
@@ -105,7 +105,7 @@ metadata:
 | `health` | GPU Health Check 결과 |
 {{< /table >}}
 
-[File 2]의 첫 번째 GPU처럼 `index`와 `numa`가 `0`인 경우에는 JSON에서 생략된다. `devmem`은 Driver가 보고하는 물리 Memory 크기이기 때문에 GPU의 표기 용량보다 조금 작은 값이 기록된다.
+[File 2]는 HAMi Device Plugin이 GPU Node에 주기적으로 기록하는 `hami.io/node-nvidia-register` Annotation을 나타내고 있으며, 각 GPU 항목에는 [Table 4]와 같이 [Table 2]의 설정이 반영된 값이 기록된다. [File 2]의 첫 번째 GPU처럼 `index`와 `numa`가 `0`인 경우에는 JSON에서 생략된다. `devmem`은 Driver가 보고하는 물리 Memory 크기이기 때문에 GPU의 표기 용량보다 조금 작은 값이 기록된다.
 
 ### 1.2. HAMi-core Mode
 
@@ -121,7 +121,7 @@ Container에는 세 종류의 Library가 필요하며, 종류마다 전달 방�
 * **NVIDIA Driver Library** (`libcuda.so`, `libnvidia-ml.so` 등) : **NVIDIA Container Toolkit**이 Host의 Library를 Container에 Mount한다. NVIDIA Device Plugin을 이용할 때와 동일한 방식이다.
 * **HAMi-core** (`libvgpu.so` 등) : HAMi Device Plugin이 Mount할 경로를 지정하면 Container Runtime이 Mount한다. HAMi에만 존재하는 방식이다.
 
-NVIDIA Driver Library의 경우 HAMi Device Plugin은 기본 설정 (`deviceListStrategy: envvar`) 에서 `Allocate()` 응답의 `NVIDIA_VISIBLE_DEVICES` 환경 변수로 할당할 GPU만 알려준다. Container가 생성될 때 NVIDIA Container Toolkit의 Runtime이 이 환경 변수를 읽어서 필요한 Library와 Device 목록을 CDI 명세로 즉석에서 생성하고 (`jit-cdi` Mode), 이를 Container 설정에 반영하여 Mount가 이루어진다.
+NVIDIA Driver Library는 HAMi Device Plugin이 직접 Mount를 지정하지 않고, 기본 설정인 `deviceListStrategy: envvar`에서는 `Allocate()` 응답의 `NVIDIA_VISIBLE_DEVICES` 환경 변수에 할당할 GPU만 담아 전달한다. Container가 생성될 때 NVIDIA Container Toolkit의 Runtime이 이 환경 변수를 읽어서 필요한 Library와 Device 목록을 CDI 명세로 즉석에서 생성하고 (`jit-cdi` Mode), 이를 Container 설정에 반영하여 Mount가 이루어진다.
 
 HAMi-core는 NVIDIA Container Toolkit이 알지 못하는 파일이기 때문에 HAMi Device Plugin이 별도로 처리한다. Mount의 원본은 Host에 존재해야 하므로, HAMi Device Plugin은 시작할 때 `postStart` Hook의 `vgpu-init.sh`로 Image 안의 `libvgpu.so`를 Host의 `/usr/local/vgpu` (Helm `global.gpuHookPath` 기본값 기준) 로 복사하고 `ld.so.preload`를 생성한다. 이후 Pod가 생성되면 HAMi Device Plugin은 `Allocate()` 응답에 다음의 Mount 대상을 지정한다.
 

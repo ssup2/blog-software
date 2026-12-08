@@ -6,6 +6,25 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-09 1.2.1 Driver Library 문장 다듬기** (사용자 "문장이 어색해", KR/EN 동시, 미커밋): "NVIDIA Driver Library의 경우 HAMi
+  Device Plugin은 기본 설정 (`deviceListStrategy: envvar`) 에서 ... 환경 변수로 할당할 GPU만 알려준다" → "NVIDIA Driver Library는
+  HAMi Device Plugin이 직접 Mount를 지정하지 않고, 기본 설정인 `deviceListStrategy: envvar`에서는 `Allocate()` 응답의
+  `NVIDIA_VISIBLE_DEVICES` 환경 변수에 할당할 GPU만 담아 전달한다". 괄호 삽입을 문장으로 풀고(괄호 최소화 규칙), "직접 Mount를
+  지정하지 않고"로 다음 문단(HAMi-core는 Plugin이 별도 처리)과의 대비를 명시. 사실 관계 변경 없음.
+- **2026-12-08 [File 2] 설명 문단을 [Table 4] 아래로 이동·병합** (사용자 요청, KR/EN 동시, 미커밋): [File 2]와 [Table 4] 사이에 있던
+  "[File 2]는 ... 기록된다" 문단을 [Table 4] 아래로 내려 기존 "[File 2]의 첫 번째 GPU처럼 ..." 문단과 한 문단으로 병합 —
+  블록([File 2]+[Table 4]) 연속 배치 후 설명 문단이 따라오는 구성(도입 문단 제거 컨벤션). 내용 변경 없음.
+- **2026-12-08 [Table 2]에 ConfigMap 열 추가** (사용자 요청, KR/EN 동시, 미커밋): 각 설정이 들어가는 ConfigMap을 표에 명시 —
+  `deviceSplitCount`/`deviceMemoryScaling`/`deviceCoreScaling`은 `hami-scheduler-device`(nvidia Section 공통) + `hami-device-plugin`
+  (nodeconfig 재정의) 둘 다, `operatingmode`는 `hami-device-plugin` 전용(2026-12-06 확인: device-config nvidia Section에 없음,
+  Chart values.yaml "operatingmode is per-node"). nodeconfig의 devicememoryscaling/devicecorescaling 필드는 Chart values.yaml
+  nodeconfig 예시 기준. 이어서 사용자 요청으로 설명 문단에 우선순위 문장 추가 — "두 ConfigMap에 모두 존재하는 설정은 선택된 Node에서
+  `nodeconfig`의 값이 우선 적용" + deviceSplitCount 10 → 2 예시 (kubernetes-hami 글 [File 3] 문단과 동일 표현·예시 값).
+  이어서 사용자 지적("Allocatable 문장이 갑자기 나옴")으로 [Table 2] 문단에서 Allocatable 문장을 분리해 `deviceSplitCount` 전용
+  문단을 operatingmode 문단 앞에 신설 — ① Device Plugin이 물리 GPU마다 deviceSplitCount개 Device ID를 kubelet에 등록 →
+  Allocatable = 물리 개수 × deviceSplitCount ② 상한 도달 시 Memory/SM 여유와 무관하게 vGPU 배치 불가(근거: kubernetes-hami 글
+  CardTimeSlicingExhausted 기록, dev.Count <= dev.Used). 문단 순서: Table 2 설명(정의 위치·우선순위·표기) → deviceSplitCount →
+  operatingmode → Scaling 2종.
 - **2026-12-08 [File 1] 다중 vGPU 배치 서술을 Mode 섹션으로 흡수** (사용자 제안, KR/EN 동시, 미커밋): 개요 [File 1] 문단은
   "다수 vGPU 요청 가능 + 제한은 vGPU마다 동일" 2문장으로 축소. HAMi-core 배치 규칙(서로 다른 물리 GPU에 하나씩, 정책은 선택만)은
   1.2.1 장치 정체성 문단 끝에 "따라서 ..."로 병합(규칙-원인 한 곳으로, 개요 중복 해소), MIG의 같은 GPU 배치 가능 문장은
