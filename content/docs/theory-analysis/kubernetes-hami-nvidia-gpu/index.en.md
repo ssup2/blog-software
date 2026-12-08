@@ -25,7 +25,7 @@ draft: true
 | `nvidia.com/gpumem` | Memory size to allocate to each vGPU (in MiB) | O | O |
 | `nvidia.com/gpumem-percentage` | Ratio of Memory to allocate to each vGPU relative to the physical GPU Memory (%). For example, specifying `50` allocates 8GiB on a 16GiB GPU and 40GiB on an 80GiB GPU, so the same ratio can be requested regardless of the GPU's Memory size. If specified together with `nvidia.com/gpumem`, `nvidia.com/gpumem` takes precedence | O | O |
 | `nvidia.com/gpucores` | SM utilization each vGPU can use (%). For example, specifying `30` limits SM utilization to 30% or less on average, and specifying `100` allocates the entire physical GPU exclusively. If not specified, SM utilization is not limited | O | X |
-| `nvidia.com/priority` | Priority between vGPU Workloads sharing the same GPU, where `0` is high, `1` is low, and the default is `1`. For example, while a Workload with `0` uses the GPU, kernel launches of a Workload with `1` are paused. It works only for Workloads to which the SM Utilization Limit applies by specifying `nvidia.com/gpucores` between 1 and 99 | O | X |
+| `nvidia.com/priority` | Priority between vGPU Workloads sharing the same GPU, where `0` is high, `1` is low, and the default is `1` | O | X |
 {{< /table >}}
 
 [Table 1] shows the vGPU Resources provided by HAMi. Both Modes request vGPUs with the same Resources, but MIG Mode does not use `nvidia.com/gpucores` and `nvidia.com/priority` because it selects the MIG Profile by Memory size only and HAMi-core is not injected. `nvidia.com/gpu` is a Resource with the same name as in NVIDIA Device Plugin, but in HAMi it means the number of vGPUs, not physical GPUs. If neither `nvidia.com/gpumem` nor `nvidia.com/gpumem-percentage` is specified, the request is treated as the entire Memory of the physical GPU, resulting in an exclusive allocation that does not share the GPU with other Pods.
@@ -109,19 +109,17 @@ metadata:
 
 ### 1.2. HAMi-core Mode
 
-HAMi-core Mode operates on Nodes whose `operatingmode` is `hami-core`, where HAMi Device Plugin injects HAMi-core into Containers and HAMi-core enforces the Memory Size Limit and the SM Utilization Limit.
-
-The HAMi-core Mode Test is performed on the environment built in the [Kubernetes HAMi Installation and vLLM Model Serving](https://ssup2.github.io/blog-software/en/docs/record/kubernetes-hami-vllm-gpu-ubuntu-26.04/) post. A single Server at `192.168.1.32` has one Nvidia RTX 5060 Ti 16GB GPU, with Kubernetes v1.34.12 and HAMi 2.11.0 installed. All Shell blocks in this section are measured results in this environment.
+HAMi-core Mode is the default Mode that operates on Nodes whose `operatingmode` is `hami-core`, where HAMi Device Plugin injects HAMi-core into the Containers sharing one GPU through Time-slicing to enforce the vGPU's Memory Size Limit and SM Utilization Limit. All Shell blocks in this section are measured results from an environment where Kubernetes v1.34.12 and HAMi 2.11.0 are installed on a single Server at `192.168.1.32` with one Nvidia RTX 5060 Ti 16GB GPU.
 
 #### 1.2.1. HAMi-core Injection
 
-A Container needs three kinds of Libraries, and each kind is delivered differently.
+Since HAMi-core Mode is a Library-based virtualization technique, the HAMi-core Library that performs the virtualization must be delivered into the Container when a vGPU is allocated. For a CUDA App to run in the Container, three kinds of Libraries are needed, and each kind is delivered differently.
 
 * **CUDA SDK** (`libcudart.so`, etc.) : Must be included in the Container Image in advance and is not delivered separately.
 * **NVIDIA Driver Library** (`libcuda.so`, `libnvidia-ml.so`, etc.) : **NVIDIA Container Toolkit** mounts the Host's Libraries into the Container. This is the same as when using NVIDIA Device Plugin.
 * **HAMi-core** (`libvgpu.so`, etc.) : When HAMi Device Plugin specifies the paths to mount, the Container Runtime mounts them. This method exists only in HAMi.
 
-For the NVIDIA Driver Library, HAMi Device Plugin does not specify the Mount directly, and with the default setting `deviceListStrategy: envvar`, it only puts the GPUs to allocate in the `NVIDIA_VISIBLE_DEVICES` environment variable of the `Allocate()` response. When the Container is created, the NVIDIA Container Toolkit Runtime reads this environment variable, generates a CDI specification of the required Libraries and Devices on the fly (`jit-cdi` Mode), and applies it to the Container configuration so that the mounts take place.
+Both the NVIDIA Driver Library and HAMi-core are ultimately delivered into the Container as Bind Mounts, and they differ in who puts the Mount entries into the Container configuration and through which path. For the NVIDIA Driver Library, HAMi Device Plugin does not specify the Mount directly, and with the default setting `deviceListStrategy: envvar`, it only puts the GPUs to allocate in the `NVIDIA_VISIBLE_DEVICES` environment variable of the `Allocate()` response. When the Container is created, the NVIDIA Container Toolkit Runtime reads this environment variable, generates a CDI specification of the required Libraries and Devices on the fly (`jit-cdi` Mode), and applies it to the Container configuration so that the mounts take place.
 
 Since HAMi-core is a file that NVIDIA Container Toolkit does not know about, HAMi Device Plugin handles it separately. Since the mount source must exist on the Host, HAMi Device Plugin copies `libvgpu.so` in the Image to the Host's `/usr/local/vgpu` (based on the Helm `global.gpuHookPath` default) with `vgpu-init.sh` in the `postStart` Hook when it starts, and creates `ld.so.preload`. Later, when a Pod is created, HAMi Device Plugin specifies the following mount targets in the `Allocate()` response.
 
@@ -170,7 +168,7 @@ $ kubectl exec hami-isolation-test -- cat /etc/ld.so.preload
 
 [File 3] is an example Test Pod requesting one vGPU limited to 2000MiB of Memory and 30% SM utilization. `GPU_CORE_UTILIZATION_POLICY=force` enforces the SM Utilization Limit even when no other Container uses the same GPU, and the official vLLM image containing CUDA 13.0 PyTorch is reused as the image. Other Workloads using the Test Node's GPU were stopped during the measurement.
 
-[Shell 1] shows the environment variables and Preload setting inside the Container after the Pod is created. It can be seen that HAMi Device Plugin injected `CUDA_DEVICE_MEMORY_LIMIT_0` and `CUDA_DEVICE_SM_LIMIT` according to the `nvidia.com/gpumem` and `nvidia.com/gpucores` requests, and that `libvgpu.so` is registered in the `/etc/ld.so.preload` file.
+[Shell 1] shows the environment variables and Preload setting inside the Container after the Pod is created. It can be seen that `CUDA_DEVICE_MEMORY_LIMIT_0` and `CUDA_DEVICE_SM_LIMIT` match the `nvidia.com/gpumem` and `nvidia.com/gpucores` requests, and that `libvgpu.so` is registered in the `/etc/ld.so.preload` file.
 
 ```yaml {caption="[File 4] HAMi Annotations recorded on the Test Pod", linenos=table}
 apiVersion: v1
@@ -221,15 +219,15 @@ cat: /etc/ld.so.preload: No such file or directory
 libvgpu.so
 ```
 
-However, HAMi-core is not injected into Containers that are allocated whole GPUs. If a Container requests the entire Memory of all allocated GPUs and requests no SM utilization or `100`, HAMi Device Plugin injects the `CUDA_DISABLE_CONTROL=true` environment variable instead of mounting `/etc/ld.so.preload`, turning off HAMi-core's limits. This behavior follows the Helm `devicePlugin.monitor.disableHAMiCoreForWholeGPU` setting whose default is `true`, and it applies only on Nodes where both `deviceMemoryScaling` and `deviceCoreScaling` are 1. Pods that omit `nvidia.com/gpumem` are also treated as requesting the entire GPU Memory and are subject to this behavior, and in this case `vgpu-monitor` exposes the usage of the entire GPU queried through NVML as the Container's Metrics.
+[File 5] is a Pod requesting only `nvidia.com/gpu`, and since omitting `nvidia.com/gpumem` is treated as requesting the entire GPU Memory, the entire GPU Memory of `16311` MiB and SM utilization `100` are allocated as shown in [Shell 2]. In this way, if a Container requests the entire Memory of all allocated GPUs and requests no SM utilization or `100`, HAMi Device Plugin judges it as a Container allocated whole GPUs and injects the `CUDA_DISABLE_CONTROL=true` environment variable instead of mounting `/etc/ld.so.preload`, turning off HAMi-core's limits. Therefore, the `libvgpu.so` file exists in the Container but is not loaded.
 
-[File 5] is a Pod requesting only `nvidia.com/gpu`, and as shown in [Shell 2], the entire GPU Memory of `16311` MiB and SM utilization `100` are allocated. Since `CUDA_DISABLE_CONTROL=true` is injected and `/etc/ld.so.preload` is not mounted, the `libvgpu.so` file exists in the Container but is not loaded.
+This behavior follows the Helm `devicePlugin.monitor.disableHAMiCoreForWholeGPU` setting whose default is `true`, and it applies only on Nodes where both `deviceMemoryScaling` and `deviceCoreScaling` are 1. In this case, `vgpu-monitor` exposes the usage of the entire GPU queried through NVML as the Container's Metrics.
 
 #### 1.2.2. Memory, SM Utilization Limits
 
 {{< figure caption="[Figure 2] HAMi-core Isolation" src="images/hami-core-isolation.png" width="900px" >}}
 
-The vGPU's Memory Size Limit and SM Utilization Limit are enforced by HAMi-core (`libvgpu.so`) inside the Container. [Figure 2] shows how HAMi-core enforces the limits. `libvgpu.so` is a Library that defines functions with the same names as the CUDA Driver API, and since the dynamic linker binds a call to the function of the Library loaded first when a function with the same name exists in multiple Libraries, the functions of `libvgpu.so`, which is registered in `/etc/ld.so.preload` and loaded before the CUDA Library, receive the App's CUDA Driver API calls instead. `libvgpu.so` checks whether a received call satisfies the limit conditions and then passes it to the function of the actual CUDA Library, so it can intervene in every call without modifying the App or the CUDA Library.
+The vGPU's Memory Size Limit and SM Utilization Limit are enforced by HAMi-core (`libvgpu.so`) inside the Container. [Figure 2] shows how HAMi-core enforces the limits. `libvgpu.so` is a Library that defines functions with the same names as the CUDA Driver API, and since the dynamic linker binds a call to the function of the Library loaded first when a function with the same name exists in multiple Libraries, the functions of `libvgpu.so`, which is loaded before the CUDA Library, receive the App's CUDA Driver API calls instead. `libvgpu.so` checks whether a received call satisfies the limit conditions and then passes it to the function of the actual CUDA Library, so it can intervene in every call without modifying the App or the CUDA Library.
 
 The Memory Size Limit is enforced by intercepting Memory allocation APIs. `libvgpu.so` tracks the Container's GPU Memory usage whenever a Memory allocation function such as `cuMemAlloc()` is called, and returns CUDA's OOM (Out of Memory) Error when the usage exceeds the limit set in the `CUDA_DEVICE_MEMORY_LIMIT` environment variable. Also, Memory query functions such as `cuMemGetInfo()` are intercepted to return the vGPU's Memory size instead of the physical GPU's Memory size, so the App and the `nvidia-smi` command recognize the vGPU's Memory size as the total Memory size.
 
@@ -263,7 +261,7 @@ OOM: CUDA out of memory
 
 The SM Utilization Limit is enforced by intercepting kernel launch APIs. `libvgpu.so` manages whether kernels can be launched based on Tokens while periodically measuring the GPU's utilization, and when a kernel launch function such as `cuLaunchKernel()` is called and Tokens are insufficient, it delays the kernel launch to keep the vGPU's SM utilization at or below the limit set in the `CUDA_DEVICE_SM_LIMIT` environment variable. The limiting behavior can be changed with the `GPU_CORE_UTILIZATION_POLICY` environment variable as follows.
 
-* `default` : The default, which allows usage beyond the limit when no other Container uses the same GPU. Whether the limit applies is decided periodically by `vgpu-monitor`.
+* `default` : The default, which releases the limit when no other Container uses the same GPU.
 * `force` : Always enforces the limit regardless of whether other Containers use the same GPU.
 * `disable` : Does not enforce the SM Utilization Limit.
 
@@ -299,13 +297,11 @@ $ nvidia-smi dmon -s u -c 10 -o T | awk 'NR>2 {print $1, "sm="$3"%"}'
 
 [Shell 4] shows the SM utilization sampled from two Sources while matmul runs continuously in the Pod. The `hami_container_device_utilization_ratio` Metric exposed by `vgpu-monitor` converges to the requested 30% limit at `32`, and the Host's `nvidia-smi dmon` also stays near the limit, moving between 12% and 39% in 1-second samples. Since HAMi-core adjusts utilization by delaying kernel launches, instantaneous samples fluctuate above and below the limit, but the average matches the limit.
 
-HAMi-core does not divide GPU time by itself. Computations of Containers sharing one GPU are executed in turn through the **Time-slicing** of the NVIDIA Driver and GPU, and `libvgpu.so` only adjusts utilization by delaying kernel launches in front of it. In contrast, Memory is not divided by time; the Data of all Containers resides in GPU Memory at the same time, and `libvgpu.so` only limits the allocation amount.
-
-Sharing based on **NVIDIA MPS** (Multi-Process Service), which runs kernels of multiple Processes concurrently, is not supported. Unlike NVIDIA Device Plugin, HAMi Device Plugin does not implement MPS-related behavior, and MPS is not among the behaviors that can be selected with `operatingmode`.
+HAMi-core does not divide GPU time by itself. Computations of Containers sharing one GPU are executed in turn through the **Time-slicing** of the NVIDIA Driver and GPU, and `libvgpu.so` only adjusts utilization by delaying kernel launches in front of it. In contrast, Memory is not divided by time; the Data of all Containers resides in GPU Memory at the same time, and `libvgpu.so` only limits the allocation amount. Sharing based on **NVIDIA MPS** (Multi-Process Service), which runs kernels of multiple Processes concurrently, is not implemented in HAMi Device Plugin.
 
 The usage information of App Containers allocated vGPUs is recorded by HAMi-core in the **Shared Memory Region**. Since the Memory limit applies per Container rather than per Process, all CUDA Processes in a Container must share one usage aggregate, and HAMi-core forms Shared Memory between Processes by mmapping the Cache file pointed to by the `CUDA_DEVICE_MEMORY_SHARED_CACHE` environment variable in [Shell 1]. The file stores the Memory and SM limit values and an array of Process Slots, and after the first Process initializes the limit values, each Process records its per-Device Memory usage and SM utilization in its own Slot.
 
-Since the Cache file is created in the path that HAMi Device Plugin mounts into the App Container as a hostPath Volume, the same file can also be read outside the Container, and `vgpu-monitor` periodically reads the Cache files of the vGPU Containers on the Node and exposes per-Container Memory usage and SM utilization as Metrics. Since HAMi's limits are Software Level limits through CUDA API interception, they can be used on all NVIDIA GPUs without separate Hardware support, but the isolation level is lower than Hardware Level isolation such as MIG.
+Since the Cache file is created in the path that HAMi Device Plugin mounts into the App Container as a hostPath Volume, the same file can also be read outside the Container, and `vgpu-monitor` periodically reads the Cache files of the vGPU Containers on the Node and exposes per-Container Memory usage and SM utilization as Metrics.
 
 #### 1.2.3. Priority
 
@@ -316,7 +312,7 @@ In HAMi-core Mode, **Priority** can be specified between Containers sharing the 
 3. If a higher-priority Container is launching kernels on the same GPU, `vgpu-monitor` records the Blocking state in the Shared Memory Region of the lower-priority Containers.
 4. When a kernel launch function is called, HAMi-core of a Container with the Blocking state waits in 1-second intervals until the Blocking state is released, and `vgpu-monitor` releases the Blocking state once the higher-priority Container no longer launches kernels.
 
-In the same cycle, `vgpu-monitor` also decides whether the SM Utilization Limit applies to each Container. If a higher-priority Container or another Container with the same priority is launching kernels on the same GPU, it applies the SM Utilization Limit, and otherwise it releases the limit so that a Container using the GPU alone can use it beyond the limit. This is the behavior when `GPU_CORE_UTILIZATION_POLICY` is `default`, and `force` and `disable` respectively always apply or never apply the limit regardless of this decision.
+In the same cycle, `vgpu-monitor` also decides whether the SM Utilization Limit applies to each Container. If a higher-priority Container or another Container with the same priority is launching kernels on the same GPU, it applies the SM Utilization Limit, and otherwise it releases the limit so that a Container using the GPU alone can use it beyond the limit. This is the behavior when `GPU_CORE_UTILIZATION_POLICY` is `default`.
 
 Priority works only for Containers whose SM Utilization Limit is between `1` and `99`. Since HAMi-core skips priority handling at kernel launch for Containers that do not specify `nvidia.com/gpucores` or specify it as `100`, such Containers do not pause kernel launches of other Containers and are not paused themselves.
 
@@ -650,3 +646,4 @@ reboot   system boot  6.12.115-140.210 Mon Nov 23 16:49 - 16:50  (00:01)
 * HAMi GPU Topology Scheduling : [https://project-hami.io/docs/developers/gpu-topology-scheduling](https://project-hami.io/docs/developers/gpu-topology-scheduling)
 * HAMi Configuration Guide : [https://project-hami.io/docs/userguide/configure](https://project-hami.io/docs/userguide/configure)
 * Kubernetes NVIDIA Device Plugin : [https://ssup2.github.io/blog-software/en/docs/theory-analysis/kubernetes-nvidia-device-plugin/](https://ssup2.github.io/blog-software/en/docs/theory-analysis/kubernetes-nvidia-device-plugin/)
+* Kubernetes HAMi Installation and vLLM Model Serving : [https://ssup2.github.io/blog-software/en/docs/record/kubernetes-hami-vllm-gpu-ubuntu-26.04/](https://ssup2.github.io/blog-software/en/docs/record/kubernetes-hami-vllm-gpu-ubuntu-26.04/)

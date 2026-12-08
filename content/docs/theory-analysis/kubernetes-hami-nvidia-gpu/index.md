@@ -25,7 +25,7 @@ draft: true
 | `nvidia.com/gpumem` | 각 vGPU에 할당할 Memory의 크기 (MiB 단위) | O | O |
 | `nvidia.com/gpumem-percentage` | 물리 GPU Memory 대비 각 vGPU에 할당할 Memory의 비율 (%). 예를 들어 `50`을 지정하면 16GiB GPU에서는 8GiB, 80GiB GPU에서는 40GiB가 할당되어 GPU의 Memory 크기와 관계없이 같은 비율을 요청할 수 있다. `nvidia.com/gpumem`과 함께 지정하면 `nvidia.com/gpumem`이 우선한다 | O | O |
 | `nvidia.com/gpucores` | 각 vGPU가 이용할 수 있는 SM 사용률 (%). 예를 들어 `30`을 지정하면 SM 사용률이 평균 30% 이하로 제한되며, `100`을 지정하면 물리 GPU 전체를 전용으로 할당받는다. 지정하지 않으면 SM 사용률을 제한하지 않는다 | O | X |
-| `nvidia.com/priority` | 같은 GPU를 공유하는 vGPU Workload 사이의 우선순위로, `0`이 높고 `1`이 낮으며 기본값은 `1`이다. 예를 들어 `0`인 Workload가 GPU를 이용하는 동안에는 `1`인 Workload의 Kernel 실행이 일시 중지된다. `nvidia.com/gpucores`를 1~99로 지정하여 SM 사용률 제한이 적용되는 Workload에만 동작한다 | O | X |
+| `nvidia.com/priority` | 같은 GPU를 공유하는 vGPU Workload 사이의 우선순위로, `0`이 높고 `1`이 낮으며 기본값은 `1`이다 | O | X |
 {{< /table >}}
 
 [Table 1]은 HAMi가 제공하는 vGPU Resource의 종류를 나타내고 있으며, 두 Mode 모두 같은 Resource로 vGPU를 요청하지만, MIG Mode에서는 Memory 크기만으로 MIG Profile을 선택하고 HAMi-core가 주입되지 않기 때문에 `nvidia.com/gpucores`와 `nvidia.com/priority`를 이용하지 않는다. `nvidia.com/gpu`는 NVIDIA Device Plugin과 같은 이름의 Resource이지만, HAMi에서는 물리 GPU가 아닌 vGPU의 개수를 의미한다. `nvidia.com/gpumem`과 `nvidia.com/gpumem-percentage`를 모두 지정하지 않으면 물리 GPU의 Memory 전체를 요청한 것으로 처리되어, 해당 GPU를 다른 Pod와 공유하지 않는 전용 할당이 된다.
@@ -109,19 +109,17 @@ metadata:
 
 ### 1.2. HAMi-core Mode
 
-HAMi-core Mode는 `operatingmode`가 `hami-core`인 Node에서 동작하며, HAMi Device Plugin이 Container에 HAMi-core를 주입하고 HAMi-core가 Memory 크기 제한과 SM 사용률 제한을 수행한다.
-
-HAMi-core Mode의 Test는 [Kubernetes HAMi 설치 및 vLLM 모델 서빙](https://ssup2.github.io/blog-software/docs/record/kubernetes-hami-vllm-gpu-ubuntu-26.04/) 글에서 구축한 환경을 기반으로 수행한다. `192.168.1.32` 단일 Server에 Nvidia RTX 5060 Ti 16GB GPU 1장이 장착되어 있으며, Kubernetes v1.34.12와 HAMi 2.11.0이 설치되어 있다. 이 절의 Shell 블록은 모두 이 환경에서의 실측 결과이다.
+HAMi-core Mode는 `operatingmode`가 `hami-core`인 Node에서 동작하는 기본 Mode로, 하나의 GPU를 Time-slicing으로 공유하는 Container들에게 HAMi Device Plugin이 HAMi-core를 주입하여 vGPU의 Memory 크기 제한과 SM 사용률 제한을 수행한다. 이 절의 Shell 블록은 모두 Nvidia RTX 5060 Ti 16GB GPU 1장이 장착된 `192.168.1.32` 단일 Server에 Kubernetes v1.34.12와 HAMi 2.11.0을 설치한 환경에서의 실측 결과이다.
 
 #### 1.2.1. HAMi-core 주입
 
-Container에는 세 종류의 Library가 필요하며, 종류마다 전달 방식이 다르다.
+HAMi-core Mode는 Library 기반의 가상화 기법이기 때문에, vGPU를 할당할 때 가상화를 수행하는 HAMi-core Library를 Container에 전달해야 한다. Container에서 CUDA App이 동작하려면 세 종류의 Library가 필요하며, 종류마다 전달 방식이 다르다.
 
 * **CUDA SDK** (`libcudart.so` 등) : Container Image에 미리 포함되어 있어야 하며, 별도로 전달되지 않는다.
 * **NVIDIA Driver Library** (`libcuda.so`, `libnvidia-ml.so` 등) : **NVIDIA Container Toolkit**이 Host의 Library를 Container에 Mount한다. NVIDIA Device Plugin을 이용할 때와 동일한 방식이다.
 * **HAMi-core** (`libvgpu.so` 등) : HAMi Device Plugin이 Mount할 경로를 지정하면 Container Runtime이 Mount한다. HAMi에만 존재하는 방식이다.
 
-NVIDIA Driver Library는 HAMi Device Plugin이 직접 Mount를 지정하지 않고, 기본 설정인 `deviceListStrategy: envvar`에서는 `Allocate()` 응답의 `NVIDIA_VISIBLE_DEVICES` 환경 변수에 할당할 GPU만 담아 전달한다. Container가 생성될 때 NVIDIA Container Toolkit의 Runtime이 이 환경 변수를 읽어서 필요한 Library와 Device 목록을 CDI 명세로 즉석에서 생성하고 (`jit-cdi` Mode), 이를 Container 설정에 반영하여 Mount가 이루어진다.
+NVIDIA Driver Library와 HAMi-core는 모두 최종적으로는 Bind Mount로 Container에 전달되며, Mount 항목을 Container 설정에 넣는 주체와 경로가 다르다. NVIDIA Driver Library는 HAMi Device Plugin이 직접 Mount를 지정하지 않고, 기본 설정인 `deviceListStrategy: envvar`에서는 `Allocate()` 응답의 `NVIDIA_VISIBLE_DEVICES` 환경 변수에 할당할 GPU만 담아 전달한다. Container가 생성될 때 NVIDIA Container Toolkit의 Runtime이 이 환경 변수를 읽어서 필요한 Library와 Device 목록을 CDI 명세로 즉석에서 생성하고 (`jit-cdi` Mode), 이를 Container 설정에 반영하여 Mount가 이루어진다.
 
 HAMi-core는 NVIDIA Container Toolkit이 알지 못하는 파일이기 때문에 HAMi Device Plugin이 별도로 처리한다. Mount의 원본은 Host에 존재해야 하므로, HAMi Device Plugin은 시작할 때 `postStart` Hook의 `vgpu-init.sh`로 Image 안의 `libvgpu.so`를 Host의 `/usr/local/vgpu` (Helm `global.gpuHookPath` 기본값 기준) 로 복사하고 `ld.so.preload`를 생성한다. 이후 Pod가 생성되면 HAMi Device Plugin은 `Allocate()` 응답에 다음의 Mount 대상을 지정한다.
 
@@ -170,7 +168,7 @@ $ kubectl exec hami-isolation-test -- cat /etc/ld.so.preload
 
 [File 3]은 2000MiB Memory와 30% SM 사용률로 제한된 vGPU 하나를 요청하는 Test Pod 예제이다. `GPU_CORE_UTILIZATION_POLICY=force`로 같은 GPU를 이용하는 다른 Container가 없어도 SM 사용률 제한을 강제하며, 이미지는 CUDA 13.0 PyTorch가 포함된 vLLM 공식 이미지를 재활용한다. Test Node의 GPU를 이용하는 다른 Workload는 측정 동안 중지하였다.
 
-[Shell 1]은 Pod 생성 후 Container 안의 환경 변수와 Preload 설정을 나타내고 있다. HAMi Device Plugin이 `nvidia.com/gpumem`, `nvidia.com/gpucores` 요청에 맞춰 `CUDA_DEVICE_MEMORY_LIMIT_0`과 `CUDA_DEVICE_SM_LIMIT`을 주입하였고, `/etc/ld.so.preload` 파일에 `libvgpu.so`가 등록된 것을 확인할 수 있다.
+[Shell 1]은 Pod 생성 후 Container 안의 환경 변수와 Preload 설정을 나타내고 있다. `nvidia.com/gpumem`, `nvidia.com/gpucores` 요청에 맞춘 `CUDA_DEVICE_MEMORY_LIMIT_0`과 `CUDA_DEVICE_SM_LIMIT`, 그리고 `/etc/ld.so.preload` 파일에 등록된 `libvgpu.so`를 확인할 수 있다.
 
 ```yaml {caption="[File 4] Test Pod에 기록된 HAMi Annotation", linenos=table}
 apiVersion: v1
@@ -221,15 +219,15 @@ cat: /etc/ld.so.preload: No such file or directory
 libvgpu.so
 ```
 
-다만 GPU를 통째로 할당받는 Container에는 HAMi-core가 주입되지 않는다. Container가 할당받은 모든 GPU의 Memory 전체를 요청하고 SM 사용률을 요청하지 않거나 `100`으로 요청하면, HAMi Device Plugin은 `/etc/ld.so.preload`를 Mount하는 대신 `CUDA_DISABLE_CONTROL=true` 환경 변수를 주입하여 HAMi-core의 제한을 끈다. 이는 기본값이 `true`인 Helm의 `devicePlugin.monitor.disableHAMiCoreForWholeGPU` 설정에 따른 동작이며, `deviceMemoryScaling`과 `deviceCoreScaling`이 모두 1인 Node에서만 적용된다. `nvidia.com/gpumem`을 생략한 Pod도 GPU Memory 전체를 요청한 것으로 처리되기 때문에 이 동작의 대상이 되며, 이 경우 `vgpu-monitor`는 NVML로 조회한 GPU 전체의 사용량을 Container의 Metric으로 노출한다.
+[File 5]는 `nvidia.com/gpu`만 요청하는 Pod이며, `nvidia.com/gpumem`을 생략하여 GPU Memory 전체를 요청한 것으로 처리되기 때문에 [Shell 2]와 같이 GPU의 Memory 전체인 `16311` MiB와 SM 사용률 `100`이 할당된다. 이처럼 Container가 할당받은 모든 GPU의 Memory 전체를 요청하고 SM 사용률을 요청하지 않거나 `100`으로 요청하면, HAMi Device Plugin은 GPU를 통째로 할당받는 Container로 판단하여 `/etc/ld.so.preload`를 Mount하는 대신 `CUDA_DISABLE_CONTROL=true` 환경 변수를 주입하여 HAMi-core의 제한을 끈다. 따라서 `libvgpu.so` 파일은 Container에 존재하지만 Load되지 않는다.
 
-[File 5]는 `nvidia.com/gpu`만 요청하는 Pod이며, [Shell 2]와 같이 GPU의 Memory 전체인 `16311` MiB와 SM 사용률 `100`이 할당된다. `CUDA_DISABLE_CONTROL=true`가 주입되고 `/etc/ld.so.preload`는 Mount되지 않기 때문에, `libvgpu.so` 파일은 Container에 존재하지만 Load되지 않는다.
+이는 기본값이 `true`인 Helm의 `devicePlugin.monitor.disableHAMiCoreForWholeGPU` 설정에 따른 동작이며, `deviceMemoryScaling`과 `deviceCoreScaling`이 모두 1인 Node에서만 적용된다. 이때 `vgpu-monitor`는 NVML로 조회한 GPU 전체의 사용량을 Container의 Metric으로 노출한다.
 
 #### 1.2.2. Memory, SM 사용률 제한
 
 {{< figure caption="[Figure 2] HAMi-core Isolation" src="images/hami-core-isolation.png" width="900px" >}}
 
-vGPU의 Memory 크기 제한과 SM 사용률 제한은 Container 내부의 HAMi-core (`libvgpu.so`)가 수행한다. [Figure 2]는 HAMi-core의 제한 동작을 나타내고 있다. `libvgpu.so`는 CUDA Driver API와 같은 이름의 함수들을 정의한 Library이며, 동적 링커는 같은 이름의 함수가 여러 Library에 존재하면 먼저 Load된 Library의 함수에 호출을 연결하기 때문에, `/etc/ld.so.preload`에 등록되어 CUDA Library보다 먼저 Load되는 `libvgpu.so`의 함수가 App의 CUDA Driver API 호출을 대신 받는다. `libvgpu.so`는 전달받은 호출이 제한 조건을 만족하는지 검사한 후 실제 CUDA Library의 함수로 전달하기 때문에, App과 CUDA Library를 수정하지 않고 모든 호출에 개입할 수 있다.
+vGPU의 Memory 크기 제한과 SM 사용률 제한은 Container 내부의 HAMi-core (`libvgpu.so`)가 수행한다. [Figure 2]는 HAMi-core의 제한 동작을 나타내고 있다. `libvgpu.so`는 CUDA Driver API와 같은 이름의 함수들을 정의한 Library이며, 동적 링커는 같은 이름의 함수가 여러 Library에 존재하면 먼저 Load된 Library의 함수에 호출을 연결하기 때문에, CUDA Library보다 먼저 Load되는 `libvgpu.so`의 함수가 App의 CUDA Driver API 호출을 대신 받는다. `libvgpu.so`는 전달받은 호출이 제한 조건을 만족하는지 검사한 후 실제 CUDA Library의 함수로 전달하기 때문에, App과 CUDA Library를 수정하지 않고 모든 호출에 개입할 수 있다.
 
 Memory 크기 제한은 Memory 할당 API를 가로채서 수행된다. `libvgpu.so`는 `cuMemAlloc()` 같은 Memory 할당 함수가 호출될 때마다 Container의 GPU Memory 사용량을 추적하며, 사용량이 `CUDA_DEVICE_MEMORY_LIMIT` 환경 변수에 설정된 제한을 초과하면 CUDA의 OOM (Out of Memory) Error를 반환한다. 또한 `cuMemGetInfo()` 같은 Memory 조회 함수는 물리 GPU의 Memory 크기 대신 vGPU의 Memory 크기를 반환하도록 가로채지기 때문에, App과 `nvidia-smi` 명령어는 vGPU의 Memory 크기를 전체 Memory 크기로 인식한다.
 
@@ -263,7 +261,7 @@ OOM: CUDA out of memory
 
 SM 사용률 제한은 Kernel 실행 API를 가로채서 수행된다. `libvgpu.so`는 GPU의 사용률을 주기적으로 측정하면서 Token 기반으로 Kernel 실행 가능 여부를 관리하며, `cuLaunchKernel()` 같은 Kernel 실행 함수가 호출될 때 Token이 부족하면 Kernel 실행을 지연시켜 vGPU의 SM 사용률을 `CUDA_DEVICE_SM_LIMIT` 환경 변수에 설정된 제한 이하로 유지한다. 제한 동작은 `GPU_CORE_UTILIZATION_POLICY` 환경 변수로 다음과 같이 변경할 수 있다.
 
-* `default` : 기본값이며, 같은 GPU를 이용하는 다른 Container가 없으면 제한을 초과하는 이용을 허용한다. 제한의 적용 여부는 `vgpu-monitor`가 주기적으로 판단한다.
+* `default` : 기본값이며, 같은 GPU를 이용하는 다른 Container가 없으면 제한을 해제한다.
 * `force` : 같은 GPU를 이용하는 다른 Container의 유무와 무관하게 항상 제한을 강제한다.
 * `disable` : SM 사용률 제한을 수행하지 않는다.
 
@@ -299,13 +297,11 @@ $ nvidia-smi dmon -s u -c 10 -o T | awk 'NR>2 {print $1, "sm="$3"%"}'
 
 [Shell 4]는 Pod 안에서 matmul을 지속적으로 수행하는 동안의 SM 사용률을 두 Source에서 샘플링한 결과이다. `vgpu-monitor`가 노출하는 `hami_container_device_utilization_ratio` Metric은 `32`로 요청한 30% 제한에 수렴하며, Host의 `nvidia-smi dmon`도 1초 단위 샘플에서 12%와 39% 사이를 오가며 제한값 근처에 머문다. HAMi-core가 Kernel 실행을 지연시켜 사용률을 조절하기 때문에, 순간 샘플은 제한값 위아래로 변동하지만 평균은 제한값에 맞춰진다.
 
-HAMi-core가 GPU의 시간을 직접 분할하는 것은 아니다. 하나의 GPU를 공유하는 Container들의 연산은 NVIDIA Driver와 GPU의 **Time-slicing**으로 번갈아 실행되며, `libvgpu.so`는 그 앞단에서 Kernel 실행을 지연시켜 사용률만 조절한다. 반면 Memory는 시간으로 나뉘지 않고 모든 Container의 Data가 GPU Memory에 동시에 상주하며, `libvgpu.so`는 할당량만 제한한다.
-
-여러 Process의 Kernel을 동시에 실행하는 **NVIDIA MPS** (Multi-Process Service) 기반의 공유는 지원하지 않는다. NVIDIA Device Plugin과 달리 HAMi Device Plugin에서는 MPS 관련 동작이 구현되어 있지 않으며, `operatingmode`로 선택할 수 있는 동작에도 MPS는 없다.
+HAMi-core가 GPU의 시간을 직접 분할하는 것은 아니다. 하나의 GPU를 공유하는 Container들의 연산은 NVIDIA Driver와 GPU의 **Time-slicing**으로 번갈아 실행되며, `libvgpu.so`는 그 앞단에서 Kernel 실행을 지연시켜 사용률만 조절한다. 반면 Memory는 시간으로 나뉘지 않고 모든 Container의 Data가 GPU Memory에 동시에 상주하며, `libvgpu.so`는 할당량만 제한한다. 여러 Process의 Kernel을 동시에 실행하는 **NVIDIA MPS** (Multi-Process Service) 기반의 공유는 HAMi Device Plugin에 구현되어 있지 않다.
 
 vGPU를 할당받은 App Container의 사용량 정보는 HAMi-core가 **Shared Memory Region**에 기록한다. Memory 제한은 Process가 아니라 Container 단위로 적용되기 때문에 Container 안의 모든 CUDA Process가 하나의 사용량 집계를 공유해야 하는데, HAMi-core는 [Shell 1]의 `CUDA_DEVICE_MEMORY_SHARED_CACHE` 환경 변수가 가리키는 Cache 파일을 mmap하는 방식으로 Process 사이의 Shared Memory를 구성한다. 파일 안에는 Memory, SM 제한값과 Process Slot 배열이 저장되며, 최초 실행된 Process가 제한값을 초기화한 후 각 Process는 자신의 Slot에 Device별 Memory 사용량과 SM 사용률을 기록한다.
 
-Cache 파일은 HAMi Device Plugin이 hostPath Volume으로 App Container에 Mount한 경로에 생성되기 때문에 Container 밖에서도 같은 파일을 읽을 수 있으며, `vgpu-monitor`는 Node에 존재하는 vGPU Container들의 Cache 파일을 주기적으로 읽어서 Container별 Memory 사용량과 SM 사용률을 Metric으로 노출한다. 이처럼 HAMi의 제한은 CUDA API 가로채기를 통한 Software Level의 제한이기 때문에 별도의 Hardware 지원 없이 모든 NVIDIA GPU에서 이용할 수 있지만, MIG 같은 Hardware Level의 격리보다는 격리 수준이 낮다.
+Cache 파일은 HAMi Device Plugin이 hostPath Volume으로 App Container에 Mount한 경로에 생성되기 때문에 Container 밖에서도 같은 파일을 읽을 수 있으며, `vgpu-monitor`는 Node에 존재하는 vGPU Container들의 Cache 파일을 주기적으로 읽어서 Container별 Memory 사용량과 SM 사용률을 Metric으로 노출한다.
 
 #### 1.2.3. 우선순위
 
@@ -316,7 +312,7 @@ HAMi-core Mode에서는 같은 GPU를 공유하는 Container 사이에 **우선�
 3. `vgpu-monitor`는 같은 GPU에서 더 높은 우선순위의 Container가 Kernel을 실행 중이면, 낮은 우선순위의 Container의 Shared Memory Region에 Blocking 상태를 기록한다.
 4. Blocking 상태가 기록된 Container의 HAMi-core는 Kernel 실행 함수가 호출되면 Blocking 상태가 해제될 때까지 1초 간격으로 대기하며, 높은 우선순위의 Container가 더 이상 Kernel을 실행하지 않으면 `vgpu-monitor`가 Blocking 상태를 해제한다.
 
-`vgpu-monitor`는 같은 주기에 각 Container의 SM 사용률 제한 적용 여부도 결정한다. 같은 GPU에서 더 높은 우선순위의 Container나 같은 우선순위의 다른 Container가 Kernel을 실행 중이면 SM 사용률 제한을 적용하고, 그렇지 않으면 제한을 해제하여 GPU를 혼자 이용하는 Container가 제한을 초과하여 이용할 수 있도록 한다. 이것이 `GPU_CORE_UTILIZATION_POLICY`가 `default`일 때의 동작이며, `force`와 `disable`은 이 결정과 무관하게 각각 항상 제한을 적용하거나 적용하지 않는다.
+`vgpu-monitor`는 같은 주기에 각 Container의 SM 사용률 제한 적용 여부도 결정한다. 같은 GPU에서 더 높은 우선순위의 Container나 같은 우선순위의 다른 Container가 Kernel을 실행 중이면 SM 사용률 제한을 적용하고, 그렇지 않으면 제한을 해제하여 GPU를 혼자 이용하는 Container가 제한을 초과하여 이용할 수 있도록 한다. 이것이 `GPU_CORE_UTILIZATION_POLICY`가 `default`일 때의 동작이다.
 
 우선순위는 SM 사용률 제한이 `1`부터 `99` 사이인 Container에만 동작한다. HAMi-core는 `nvidia.com/gpucores`를 지정하지 않았거나 `100`으로 지정한 Container에서는 Kernel 실행 시 우선순위 처리를 건너뛰기 때문에, 이러한 Container는 다른 Container의 Kernel 실행을 멈추지 않으며 자신도 멈춰지지 않는다.
 
@@ -650,3 +646,4 @@ reboot   system boot  6.12.115-140.210 Mon Nov 23 16:49 - 16:50  (00:01)
 * HAMi GPU Topology Scheduling : [https://project-hami.io/docs/developers/gpu-topology-scheduling](https://project-hami.io/docs/developers/gpu-topology-scheduling)
 * HAMi 설정 가이드 : [https://project-hami.io/docs/userguide/configure](https://project-hami.io/docs/userguide/configure)
 * Kubernetes NVIDIA Device Plugin : [https://ssup2.github.io/blog-software/docs/theory-analysis/kubernetes-nvidia-device-plugin/](https://ssup2.github.io/blog-software/docs/theory-analysis/kubernetes-nvidia-device-plugin/)
+* Kubernetes HAMi 설치 및 vLLM 모델 서빙 : [https://ssup2.github.io/blog-software/docs/record/kubernetes-hami-vllm-gpu-ubuntu-26.04/](https://ssup2.github.io/blog-software/docs/record/kubernetes-hami-vllm-gpu-ubuntu-26.04/)

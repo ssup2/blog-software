@@ -6,7 +6,32 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
-- **2026-12-09 1.2.1 Driver Library 문장 다듬기** (사용자 "문장이 어색해", KR/EN 동시, 미커밋): "NVIDIA Driver Library의 경우 HAMi
+- **2026-12-09 1.2.1 도입에 다리 문장 추가** (사용자 "갑자기 Library 이야기가 나와 당황스러움", KR/EN 동시, 미커밋): Library 3종
+  목록의 선두 문장 앞에 "HAMi-core는 Container 안에서 동작하는 Library이기 때문에, vGPU를 할당할 때 Container에 전달되어야 한다"를
+  붙이고, 기존 문장은 "Container에서 CUDA App이 동작하려면 세 종류의 Library가 필요하며"로 목적을 보강. 별도 도입 문단은 만들지 않고
+  목록 선두 문단에 합침(문단 분리 최소화 컨벤션). 이어서 사용자 제안으로 첫 문장을 "HAMi-core Mode는 Library 기반의 가상화 기법이기
+  때문에, vGPU를 할당할 때 가상화를 수행하는 HAMi-core Library를 Container에 전달해야 한다"로 교체 — kubernetes-hami 글의 격리 계층
+  분류(Library/Driver/Hardware 수준)와 정합하는 표현. 이어서 사용자 질문("3개 다 Bind Mount 아닌가?")으로 Driver Library 문단 앞에
+  "Driver Library와 HAMi-core는 모두 최종적으로는 Bind Mount로 전달되며, Mount 항목을 Container 설정에 넣는 주체와 경로가 다르다"
+  명시 — 근거: 2026-11-06 Test Node 실측(containerd OCI config.json에 두 종류 모두 Mount 항목, jit-cdi는 OCI 설정 수정,
+  HAMi-core는 Allocate() Mounts → kubelet CRI 경로). CUDA SDK는 Mount가 아니라 Image Layer 포함이라 해당 없음.
+- **2026-12-09 1.2 도입 재구성 — Test 환경 문단 제거** (사용자 제안, KR/EN 동시, 미커밋): 도입 문단과 Test 환경 문단을 한 문단으로 통합 —
+  ① Mode 설명 확장: "`operatingmode`가 `hami-core`인 Node에서 동작하는 기본 Mode" + Time-slicing 공유 + Device Plugin의 HAMi-core 주입
+  + Memory/SM 제한 수행 (전날 중복 제거로 짧아진 도입을 사용자 요청으로 재보강, "기본 Mode"는 Table 2 operatingmode 기본값 근거)
+  ② 환경은 "이 절의 Shell 블록은 모두 RTX 5060 Ti 16GB 1장, `192.168.1.32` 단일 Server, Kubernetes v1.34.12 + HAMi 2.11.0 실측" 한
+  문장으로 압축 — 출처 유지(제거하면 Shell 1~5 provenance 소실). ③ vLLM Record 글 링크는 본문 링크 최소화 규칙에 따라 본문에서 빼고
+  참조 절에 추가(EN은 /en/ 경로). 1.3의 "HAMi-core Mode의 Test 환경이 아닌" 상호참조는 유효 확인.
+- **2026-12-09 1.2 중복 제거 일괄 정리** (사용자 "불필요하고 중복되는 내용이 많아 보임" → 분석 7건 제시 후 "전부 고고", KR/EN 동시, 미커밋):
+  ① [Table 1] priority 셀을 정의(0 높음/1 낮음/기본 1)만 남기고 Blocking 예시와 gpucores 1~99 조건 삭제 — 1.2.3이 전담
+  ② 1.2 도입을 "`operatingmode`가 `hami-core`인 Node에서 동작한다" 한 문장으로 축약 — 하위 절 제목 재진술 제거
+  ③ [Shell 1] 해설에서 "Device Plugin이 주입하였고" 행위 서술 제거(관찰만) — Annotation → 환경 변수 체인은 [File 4] 해설 전담
+  ④ whole GPU 문단 2개 재구성 — [File 5]/[Shell 2] 해설을 앞세우고(gpumem 생략 = 전체 요청 연결) 조건·Helm 설정·NVML Metric을
+  둘째 문단으로, CUDA_DISABLE_CONTROL/preload 미Mount 반복 제거. "다만 ~ 주입되지 않는다" 도입 문장은 판단 주체 문장에 흡수
+  ⑤ 1.2.2 `default` bullet을 "다른 Container가 없으면 제한을 해제한다"로 축약 — vgpu-monitor 주기 판단 메커니즘은 1.2.3 문단 전담,
+  1.2.3 끝의 force/disable 재언급 문장도 삭제
+  ⑥ MPS 문단 삭제 — Time-slicing 문단 끝에 "HAMi Device Plugin에 구현되어 있지 않다" 한 문장으로 흡수(개요에 미제공 문장 이미 존재)
+  ⑦ 1.2.2 끝 "Software Level 제한 vs MIG 격리 수준" 문장 삭제(개요 Mode bullet 대비와 중복), [Figure 2] 문단의
+  "/etc/ld.so.preload에 등록되어" 재설명 제거(1.2.1 전담). 검증: KR/EN 코드 블록 21개, 캡션 28개, diff 형태 동일. (사용자 "문장이 어색해", KR/EN 동시, 미커밋): "NVIDIA Driver Library의 경우 HAMi
   Device Plugin은 기본 설정 (`deviceListStrategy: envvar`) 에서 ... 환경 변수로 할당할 GPU만 알려준다" → "NVIDIA Driver Library는
   HAMi Device Plugin이 직접 Mount를 지정하지 않고, 기본 설정인 `deviceListStrategy: envvar`에서는 `Allocate()` 응답의
   `NVIDIA_VISIBLE_DEVICES` 환경 변수에 할당할 GPU만 담아 전달한다". 괄호 삽입을 문장으로 풀고(괄호 최소화 규칙), "직접 Mount를
