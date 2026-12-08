@@ -107,17 +107,15 @@ metadata:
 
 [File 2] shows the `hami.io/node-nvidia-register` Annotation that HAMi Device Plugin periodically records on GPU Nodes, and each GPU entry records values reflecting the settings in [Table 2] as shown in [Table 4]. As with the first GPU in [File 2], `index` and `numa` are omitted from the JSON when they are `0`. Since `devmem` is the physical Memory size reported by the Driver, a value slightly smaller than the GPU's labeled capacity is recorded.
 
-### 1.2. HAMi-core Mode
+### 1.2. Library Delivery
 
-HAMi-core Mode is the default Mode that operates on Nodes whose `operatingmode` is `hami-core`, where HAMi Device Plugin injects HAMi-core into the Containers sharing one GPU through Time-slicing to enforce the vGPU's Memory Size Limit and SM Utilization Limit. All Shell blocks in this section are measured results from an environment where Kubernetes v1.34.12 and HAMi 2.11.0 are installed on a single Server at `192.168.1.32` with one Nvidia RTX 5060 Ti 16GB GPU.
+{{< figure caption="[Figure 2] HAMi NVIDIA GPU Library Delivery" src="images/hami-nvidia-library-delivery.png" width="900px" >}}
 
-#### 1.2.1. HAMi-core Injection
-
-Since HAMi-core Mode is a Library-based virtualization technique, the HAMi-core Library that performs the virtualization must be delivered into the Container when a vGPU is allocated. For a CUDA App to run in the Container, three kinds of Libraries are needed, and each kind is delivered differently.
+For a CUDA App to run in a Container allocated vGPUs, three kinds of Libraries are needed, and as shown in [Figure 2], each kind is delivered into the Container differently.
 
 * **CUDA SDK** (`libcudart.so`, etc.) : Must be included in the Container Image in advance and is not delivered separately.
-* **NVIDIA Driver Library** (`libcuda.so`, `libnvidia-ml.so`, etc.) : **NVIDIA Container Toolkit** mounts the Host's Libraries into the Container. This is the same as when using NVIDIA Device Plugin.
-* **HAMi-core** (`libvgpu.so`, etc.) : When HAMi Device Plugin specifies the paths to mount, the Container Runtime mounts them. This method exists only in HAMi.
+* **NVIDIA Driver Library** (`libcuda.so`, `libnvidia-ml.so`, etc.) : **NVIDIA Container Toolkit** mounts the Host's Libraries into the Container. This is the same as when using NVIDIA Device Plugin, and both HAMi-core Mode and MIG Mode receive them in the same way.
+* **HAMi-core** (`libvgpu.so`, etc.) : When HAMi Device Plugin specifies the paths to mount, the Container Runtime mounts them. This method exists only in HAMi, and the delivery happens only in HAMi-core Mode, which performs Library-based virtualization.
 
 Both the NVIDIA Driver Library and HAMi-core are ultimately delivered into the Container as Bind Mounts, and they differ in who puts the Mount entries into the Container configuration and through which path. For the NVIDIA Driver Library, HAMi Device Plugin does not specify the Mount directly, and with the default setting `deviceListStrategy: envvar`, it only puts the GPUs to allocate in the `NVIDIA_VISIBLE_DEVICES` environment variable of the `Allocate()` response. When the Container is created, the NVIDIA Container Toolkit Runtime reads this environment variable, generates a CDI specification of the required Libraries and Devices on the fly (`jit-cdi` Mode), and applies it to the Container configuration so that the mounts take place.
 
@@ -130,7 +128,13 @@ Since HAMi-core is a file that NVIDIA Container Toolkit does not know about, HAM
 
 HAMi-core is injected through the `/etc/ld.so.preload` file, not the `LD_PRELOAD` environment variable. The `LD_PRELOAD` environment variable applies only to Processes that inherit it, so isolation breaks if the App clears environment variables when creating child Processes, whereas the `/etc/ld.so.preload` file is always read by the dynamic linker at the start of every Process, so it applies to all Processes in the Container regardless of environment variables.
 
-With this injection method, a vGPU does not appear to the Container as a separate virtual device. The inflated vGPU Device IDs (`<UUID>-<n>`) are used only for kubelet's allocation management and `NVIDIA_VISIBLE_DEVICES` carries the UUID of the physical GPU as it is, so the unit of the CUDA Device that the Container recognizes is the physical GPU, not the vGPU, and HAMi-core only limits the usage of this Device. Even if two vGPUs of the same physical GPU were allocated to one Container, the Container would see them as one Device with the same UUID and could not distinguish them, which is the cause of one Container being allocated at most one vGPU per physical GPU. Therefore, multiple vGPUs requested by one Container are always placed one on each of different physical GPUs, and Scheduling policies such as `binpack` and `spread` do not change this placement and only decide which physical GPUs are selected.
+### 1.3. HAMi-core Mode
+
+HAMi-core Mode is the default Mode that operates on Nodes whose `operatingmode` is `hami-core`, where HAMi Device Plugin injects HAMi-core into the Containers sharing one GPU through Time-slicing to enforce the vGPU's Memory Size Limit and SM Utilization Limit. All Shell blocks in this section are measured results from an environment where Kubernetes v1.34.12 and HAMi 2.11.0 are installed on a single Server at `192.168.1.32` with one Nvidia RTX 5060 Ti 16GB GPU.
+
+#### 1.3.1. HAMi-core Injection
+
+Even with HAMi-core injected in the way shown in [Figure 2], a vGPU does not appear to the Container as a separate virtual device. The inflated vGPU Device IDs (`<UUID>-<n>`) are used only for kubelet's allocation management and `NVIDIA_VISIBLE_DEVICES` carries the UUID of the physical GPU as it is, so the unit of the CUDA Device that the Container recognizes is the physical GPU, not the vGPU, and HAMi-core only limits the usage of this Device. Even if two vGPUs of the same physical GPU were allocated to one Container, the Container would see them as one Device with the same UUID and could not distinguish them, which is the cause of one Container being allocated at most one vGPU per physical GPU. Therefore, multiple vGPUs requested by one Container are always placed one on each of different physical GPUs, and Scheduling policies such as `binpack` and `spread` do not change this placement and only decide which physical GPUs are selected.
 
 ```yaml {caption="[File 3] hami-isolation-test.yaml", linenos=table}
 apiVersion: v1
@@ -223,11 +227,11 @@ libvgpu.so
 
 This behavior follows the Helm `devicePlugin.monitor.disableHAMiCoreForWholeGPU` setting whose default is `true`, and it applies only on Nodes where both `deviceMemoryScaling` and `deviceCoreScaling` are 1. In this case, `vgpu-monitor` exposes the usage of the entire GPU queried through NVML as the Container's Metrics.
 
-#### 1.2.2. Memory, SM Utilization Limits
+#### 1.3.2. Memory, SM Utilization Limits
 
-{{< figure caption="[Figure 2] HAMi-core Isolation" src="images/hami-core-isolation.png" width="900px" >}}
+{{< figure caption="[Figure 3] HAMi-core Isolation" src="images/hami-core-isolation.png" width="900px" >}}
 
-The vGPU's Memory Size Limit and SM Utilization Limit are enforced by HAMi-core (`libvgpu.so`) inside the Container. [Figure 2] shows how HAMi-core enforces the limits. `libvgpu.so` is a Library that defines functions with the same names as the CUDA Driver API, and since the dynamic linker binds a call to the function of the Library loaded first when a function with the same name exists in multiple Libraries, the functions of `libvgpu.so`, which is loaded before the CUDA Library, receive the App's CUDA Driver API calls instead. `libvgpu.so` checks whether a received call satisfies the limit conditions and then passes it to the function of the actual CUDA Library, so it can intervene in every call without modifying the App or the CUDA Library.
+The vGPU's Memory Size Limit and SM Utilization Limit are enforced by HAMi-core (`libvgpu.so`) inside the Container. [Figure 3] shows how HAMi-core enforces the limits. `libvgpu.so` is a Library that defines functions with the same names as the CUDA Driver API, and since the dynamic linker binds a call to the function of the Library loaded first when a function with the same name exists in multiple Libraries, the functions of `libvgpu.so`, which is loaded before the CUDA Library, receive the App's CUDA Driver API calls instead. `libvgpu.so` checks whether a received call satisfies the limit conditions and then passes it to the function of the actual CUDA Library, so it can intervene in every call without modifying the App or the CUDA Library.
 
 The Memory Size Limit is enforced by intercepting Memory allocation APIs. `libvgpu.so` tracks the Container's GPU Memory usage whenever a Memory allocation function such as `cuMemAlloc()` is called, and returns CUDA's OOM (Out of Memory) Error when the usage exceeds the limit set in the `CUDA_DEVICE_MEMORY_LIMIT` environment variable. Also, Memory query functions such as `cuMemGetInfo()` are intercepted to return the vGPU's Memory size instead of the physical GPU's Memory size, so the App and the `nvidia-smi` command recognize the vGPU's Memory size as the total Memory size.
 
@@ -303,7 +307,7 @@ The usage information of App Containers allocated vGPUs is recorded by HAMi-core
 
 Since the Cache file is created in the path that HAMi Device Plugin mounts into the App Container as a hostPath Volume, the same file can also be read outside the Container, and `vgpu-monitor` periodically reads the Cache files of the vGPU Containers on the Node and exposes per-Container Memory usage and SM utilization as Metrics.
 
-#### 1.2.3. Priority
+#### 1.3.3. Priority
 
 In HAMi-core Mode, **Priority** can be specified between Containers sharing the same GPU so that kernel launches of lower-priority Containers are paused while a higher-priority Container uses the GPU. Priority is specified as a Resource in the Container's `resources.limits`, such as `nvidia.com/priority: 0`, and a smaller value means a higher priority. The Mutating Webhook converts this value into the Container's `CUDA_TASK_PRIORITY` environment variable, and HAMi-core records this value in the Shared Memory Region when it starts. Containers without a specified priority are recorded as `1`. Priority is applied through the following process.
 
@@ -382,7 +386,7 @@ low  11:21:23 876 matmul/s
 
 In [Shell 5], it can be seen that each Pod's priority is injected into the `CUDA_TASK_PRIORITY` environment variable. The low-priority Pod runs about 880 times per second while using the GPU alone even though its SM Utilization Limit is 50%, because there is no other Container using the same GPU and the limit is released according to the `default` policy. When the high-priority Pod starts running, the low-priority Pod is Blocked and prints nothing for about 45 seconds, and during this time the high-priority Pod runs about 875 times per second without limits because there is no other Container with the same priority. The `85 matmul/s` at 11:21:03 is the average over the roughly 45-second interval including before and after Blocking, and after the high-priority Pod terminates, the Blocking is released in the next cycle of `vgpu-monitor` and the low-priority Pod runs about 880 times per second again.
 
-### 1.3. MIG Mode
+### 1.4. MIG Mode
 
 MIG Mode operates on Nodes whose `operatingmode` is `mig` and uses the Dynamic MIG feature, which dynamically creates and allocates MIG Instances according to vGPU requests. Unlike HAMi-core's Software Level limits, MIG isolates the GPU's SMs and Memory at the Hardware Level and thus provides a higher isolation level, and Pods request MIG Instances with the same vGPU Resources as in HAMi-core Mode. Also, since multiple MIG Instances can be created on one GPU, unlike HAMi-core Mode, multiple vGPUs requested by one Container can be placed on the same GPU together.
 
@@ -390,9 +394,9 @@ Dynamic MIG was introduced in v2.5.0. Initially, it switched the MIG configurati
 
 Since NVIDIA Device Plugin looks up already created MIG Instances when it starts and registers them with kubelet as Devices, the Device Plugin must be restarted after the MIG configuration changes for the changed Device list to be reflected. In contrast, HAMi Device Plugin registers vGPUs based on the parent GPU with kubelet even in MIG Mode, and creates MIG Instances while handling `Allocate()` and passes their UUIDs to the Container, so the Device Plugin does not need to be restarted when MIG Instances are created and reclaimed. However, if the GPU's MIG Mode is off, HAMi Device Plugin turns MIG Mode on by itself at the first allocation, and since Ampere GPUs such as A100 may require a GPU Reset or VM reboot to change MIG Mode, the allocation fails in that case.
 
-The behavior of MIG Mode is verified in a separate environment from the HAMi-core Mode Test environment. An EKS p4d.24xlarge Node with 8 A100-SXM4-40GB GPUs is used, and the Node Group the Node belongs to has the `group=gpu-a100-hami` Label and Taint, with `operatingmode` set to `mig` by matching this Label in `nodeconfig`. The default `migProfileAllowlist` for the A100 40GB GPU defines the `1g.5gb`, `2g.10gb`, `3g.20gb`, `4g.20gb`, and `7g.40gb` Profiles. Provisioning this Node with Karpenter and enabling MIG Mode has EKS-specific constraints, which are covered separately in 1.6.
+The behavior of MIG Mode is verified in a separate environment from the HAMi-core Mode Test environment. An EKS p4d.24xlarge Node with 8 A100-SXM4-40GB GPUs is used, and the Node Group the Node belongs to has the `group=gpu-a100-hami` Label and Taint, with `operatingmode` set to `mig` by matching this Label in `nodeconfig`. The default `migProfileAllowlist` for the A100 40GB GPU defines the `1g.5gb`, `2g.10gb`, `3g.20gb`, `4g.20gb`, and `7g.40gb` Profiles. Provisioning this Node with Karpenter and enabling MIG Mode has EKS-specific constraints, which are covered separately in 1.7.
 
-#### 1.3.1. MIG Profile Selection
+#### 1.4.1. MIG Profile Selection
 
 ```yaml {caption="[File 8] Example Pod specifying MIG Mode", linenos=table}
 apiVersion: v1
@@ -420,11 +424,11 @@ MIG Instances are created on the GPU's Memory Slices, and the start positions at
 
 From the position list that HAMi Device Plugin queries through NVML and registers, HAMi Scheduler selects positions by dividing the GPU into two halves, filling one half with small Profiles from its outer edge and keeping the other half free for half-size Profiles. For example, if `1g.5gb` or `2g.10gb` is created first on an empty A100 40GB GPU, it is placed at position 0, so `3g.20gb` can still be created at position 4 afterward, but `4g.20gb`, which can start only at position 0, cannot be created.
 
-#### 1.3.2. MIG Instance Allocation
+#### 1.4.2. MIG Instance Allocation
 
-{{< figure caption="[Figure 3] Dynamic MIG Allocation Process" src="images/hami-nvidia-dynamic-mig.png" width="900px" >}}
+{{< figure caption="[Figure 4] Dynamic MIG Allocation Process" src="images/hami-nvidia-dynamic-mig.png" width="900px" >}}
 
-[Figure 3] shows the Dynamic MIG allocation process.
+[Figure 4] shows the Dynamic MIG allocation process.
 
 1. HAMi Scheduler reserves the MIG Profile selected as in [File 8] together with the physical position to create it, and records them in the Pod's `hami.io/vgpu-mig-allocations` Annotation.
 2. kubelet on the Node to which the Pod is bound sends an `Allocate()` gRPC request to HAMi Device Plugin.
@@ -546,7 +550,7 @@ $ kubectl logs -n addon-hami ds/hami-device-plugin -c device-plugin | grep -E 'm
 
 The Log of HAMi Device Plugin shows this process in three kinds of Records. When `mig-2g-b` is deleted, its `2g.10gb` Instance is not removed immediately but becomes Idle as `cached released MIG allocation`, and then when the `1g.5gb` reservation requires the overlapping position, the Idle Instance is removed as `reclaimed idle MIG allocation under placement pressure` and two `1g.5gb` are created as `created scheduler-reserved MIG allocation`. In this way, Flexible MIG replaces MIG Instances per Workload only at the freed Slice positions, without Cordoning the Node or rebuilding the MIG composition of the whole GPU.
 
-### 1.4. GPU Selection
+### 1.5. GPU Selection
 
 HAMi provides features to control the physical GPU on which a vGPU is placed through Pod Annotations. The following Annotations can specify or exclude GPU Types and UUIDs.
 
@@ -577,7 +581,7 @@ spec:
 
 Topology-based GPU selection for Workloads requesting multiple GPUs is also provided since v2.7.0. When the `ENABLE_TOPOLOGY_SCORE` environment variable is enabled in HAMi Device Plugin, it scores the connection type (NVLink, PCIe) between GPU pairs through NVML and records it in the Node's `hami.io/node-nvidia-score` Annotation, and specifying `topology-aware` in the Pod's `hami.io/gpu-scheduler-policy` Annotation preferentially selects GPU sets connected through NVLink to ensure inter-GPU communication performance.
 
-### 1.5. GPU Health Check
+### 1.6. GPU Health Check
 
 HAMi Device Plugin inherits the Health Check implementation of NVIDIA Device Plugin and detects GPU failures through NVML Events. When an **Xid** (GPU error number reported by the NVIDIA Driver) Critical Error Event occurs, it marks the GPU as `Unhealthy`, and although it also subscribes to ECC Events, it does not use them for the `Unhealthy` decision. GPUs whose NVML Event registration fails are also marked `Unhealthy`, and if waiting for Events itself fails, all GPUs are marked `Unhealthy`.
 
@@ -585,9 +589,9 @@ Xids `13`, `31`, `43`, `45`, `68`, and `109` are considered Application errors r
 
 Since there is no path that turns a GPU marked `Unhealthy` back to `Healthy`, the HAMi Device Plugin Pod must be restarted to use the GPU again even after it recovers. Also, Health Check only prevents allocation of the GPU and does not terminate Pods already using it.
 
-### 1.6. EKS Karpenter Environment Setup
+### 1.7. EKS Karpenter Environment Setup
 
-The MIG Mode Tests in 1.3.1 and 1.3.2 assume a Node with MIG Mode enabled, and provisioning that Node with Karpenter on EKS requires two preparations. One is to let the Node be provisioned even with Pods requesting only vGPU Resources, and the other is to enable the GPU's MIG Mode at Node boot time.
+The MIG Mode Tests in 1.4.1 and 1.4.2 assume a Node with MIG Mode enabled, and provisioning that Node with Karpenter on EKS requires two preparations. One is to let the Node be provisioned even with Pods requesting only vGPU Resources, and the other is to enable the GPU's MIG Mode at Node boot time.
 
 Karpenter provisions a Node by comparing the Resource requests of Pending Pods with the capacity of the Instance Type, but it does not know HAMi's extended Resources such as `nvidia.com/gpumem`, so Node creation does not start only with Pods requesting them (`no instance type has enough resources`).
 
@@ -635,7 +639,7 @@ reboot   system boot  6.12.115-140.210 Mon Nov 23 16:50   still running
 reboot   system boot  6.12.115-140.210 Mon Nov 23 16:49 - 16:50  (00:01)
 ```
 
-[Shell 9] shows a Node to which the userData Script above is applied. The Instance first booted at 16:49 where the user script enabled MIG Mode and rebooted, and it booted again at 16:50 with all 8 GPUs enabled. On this Node, a Pod requesting a MIG Instance is placed immediately without the allocation failure of [Shell 8], allowing the Tests of [Shell 6] and [Shell 7] in 1.3.2 to be performed.
+[Shell 9] shows a Node to which the userData Script above is applied. The Instance first booted at 16:49 where the user script enabled MIG Mode and rebooted, and it booted again at 16:50 with all 8 GPUs enabled. On this Node, a Pod requesting a MIG Instance is placed immediately without the allocation failure of [Shell 8], allowing the Tests of [Shell 6] and [Shell 7] in 1.4.2 to be performed.
 
 ## 2. References
 

@@ -6,6 +6,19 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-09 Library 전달을 `### 1.2. Library 전달` 절로 분리 + [Figure 2] 신규** (사용자 제안 "Library 내용은 MIG에도 공통이니
+  vGPU 설정 다음 독립 절로 + 그림 추가 + HAMi-core 절에서 그림 참조", KR/EN 동시, 미커밋):
+  ① 구 1.2.1(HAMi-core 주입)의 Library 3종 목록, Bind Mount 주체 문단, Driver Library(jit-cdi) 문단, HAMi-core 전달 문단
+  (vgpu-init.sh + Allocate() Mount 4종), LD_PRELOAD 비교 문단을 신설 1.2로 이동. 목록 bullet 보강 — Driver Library에
+  "HAMi-core Mode와 MIG Mode 모두 같은 방식", HAMi-core에 "Library 기반 가상화를 수행하는 HAMi-core Mode에서만 전달"(구 도입
+  다리 문장을 bullet로 흡수). ② [Figure 2] hami-nvidia-library-delivery.png 신규 (Claude SVG → headless Chrome 1300×720,
+  소스 미보관, 사용자 pptx 재작도 가능): Container Image/Host(Driver Library, /usr/local/vgpu) → Container 3개 전달 경로,
+  단계 6개 — 1 Copy on start(vgpu-init.sh), 2 Included in Image, 3 Allocate() Mounts 지정(점선), 4 Bind Mount(HAMi-core),
+  5 Generate CDI(NVIDIA_VISIBLE_DEVICES, 점선), 6 Bind Mount(Driver). ③ 1.3.1(구 1.2.1)은 정체성 문단부터 시작, 첫 문장을
+  "[Figure 2]의 방식으로 HAMi-core가 주입되어도 vGPU는 ..."로 재앵커. ④ 재번호: 절 1.2~1.6 → 1.3~1.7 (HAMi-core Mode 1.3,
+  하위 1.3.1~1.3.3, MIG 1.4(1.4.1~1.4.2), GPU 선택 1.5, Health Check 1.6, Karpenter 1.7), Figure 2(Isolation)→3,
+  3(Dynamic MIG)→4. 상호참조 3곳 갱신("1.7에서 별도로", "1.4.1과 1.4.2의 MIG Mode Test", "1.4.2의 [Shell 6]과 [Shell 7]").
+  File/Shell 번호는 이동 구간에 블록이 없어 불변. 검증: KR/EN 제목 12개 동일 행, Figure 1~4 등장 순서, fence 42/캡션 29/Figure 참조 9 일치.
 - **2026-12-09 1.2.1 도입에 다리 문장 추가** (사용자 "갑자기 Library 이야기가 나와 당황스러움", KR/EN 동시, 미커밋): Library 3종
   목록의 선두 문장 앞에 "HAMi-core는 Container 안에서 동작하는 Library이기 때문에, vGPU를 할당할 때 Container에 전달되어야 한다"를
   붙이고, 기존 문장은 "Container에서 CUDA App이 동작하려면 세 종류의 Library가 필요하며"로 목적을 보강. 별도 도입 문단은 만들지 않고
@@ -312,7 +325,8 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
   (초기 warmup/gpu-admin manifest는 NodeOverlay·userData 자동화로 불필요해져 삭제)
 - `dumps/mig/<step>/` — 단계별 수집 결과. step0-provision(Karpenter gpumem 거부), step1-mig-enable-pending(Ampere MIG pending 실측),
   step2-mig-enable-fix(수동 reset 거부·reboot 진단), step3-config8·step4-config9(MIG Instance 생성/전환), step5-automated(end-to-end 자동화).
-- `images/` — Figure 3종, 2026-11-22 모두 Claude SVG 초안으로 교체(사용자 pptx 재작도 가능, SVG 소스 미보관).
+- `images/` — Figure 4종, 모두 Claude SVG 초안(사용자 pptx 재작도 가능, SVG 소스 미보관). 2026-11-22 3종 교체,
+  2026-12-09 hami-nvidia-library-delivery.png 추가.
 
 ## 2026-11-14 [Table 3] 추가
 
