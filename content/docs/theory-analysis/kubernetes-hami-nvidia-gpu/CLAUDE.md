@@ -6,6 +6,65 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-11 gpu-scheduler-policy를 하위 개조식으로 + 쉼표 조합 문단 분리** (사용자 "topology-aware도 포함 + 쉼표 역할 이해 안 됨",
+  KR/EN 동시, 미커밋): bullet을 정책 4종 하위 개조식(binpack/spread 기본값/mutex/topology-aware)으로 재구성하고, 쉼표 조합은
+  bullet 밖 별도 문단으로 — "나열된 정책은 모두 함께 적용, binpack/spread는 정렬 정책이라 서로 조합할 이유가 없고
+  mutex/topology-aware는 후보를 거르거나 우선할 조건이라 `spread,topology-aware`처럼 정렬+조건 동시 지정이 쉼표의 용도".
+  예시를 `binpack,mutex`(mutex가 idle만 남겨 binpack이 모을 대상이 없어 직관 충돌)에서 `spread,topology-aware`로 교체.
+  이어서 사용자 요청으로 Topology 문단을 쉼표 조합 문단에 흡수 — topology-aware 동작 정의가 하위 개조식으로 간 뒤라
+  고유 정보(v2.7.0, 다수 GPU Workload 통신 성능, ENABLE_TOPOLOGY_SCORE 활성화로 점수 기록 상태여야 동작)만 한 문장으로 합침.
+  최종 1.3: 도입 → [File 3] → 설명+bullet 5개(policy는 하위 4개) → 쉼표 조합+topology 전제 문단.
+- **2026-12-11 1.3 구성을 "도입 → [File 3] → Annotation 목록"으로 재배치** (사용자 제안, KR/EN 동시, 미커밋): 예시 선행 구조 —
+  도입 2문장(기본 동작 + Annotation 제공, A100/모으기·분산 예시) 바로 아래 [File 3], 블록 설명 문단이 "[File 3]은 ~ 나타내고 있다 +
+  GPU Scheduling에 이용되는 Annotation의 역할은 다음과 같다"로 목록 도입을 겸함(블록 앞 도입 문단 금지 컨벤션 준수), bullet 5개,
+  Topology 문단 순. 도입의 "다음의 Annotation을 이용하면"은 목록이 뒤로 가면서 "HAMi는 ~ Annotation을 제공하며"로 수정.
+  Topology 문단은 bullet 흡수 여부 논의 끝에 별도 문단 유지(세 요소가 엮인 기능 흐름이라 목록 부적합, 사용자 동의).
+- **2026-12-11 1.3 도입 문장 확장** (사용자 요청, KR/EN 동시, 미커밋): "HAMi는 ... Annotation으로 제어한다" 한 문장을
+  2문장으로 — ① 기본 동작(Scheduler가 Memory/SM 수용 가능 GPU 중에서 선택 — 개요 Fit 서술과 일치) ② Annotation의 개입 방식
+  (Type/UUID로 후보 제한 vs 후보 중 고르는 정책 변경 — bullet 목록의 두 부류 예고).
+- **2026-12-11 gpu-scheduler-policy bullet의 mutex/조합 의미 정정** (사용자 질문 "mutex도 쉼표 조합이 의미 있나", KR/EN 동시, 미커밋):
+  v2.11.0 소스 확인 — pkg/scheduler/policy/gpu_policy.go 주석 "mutex and topology-aware are filters consumed via PolicyContains
+  in Fit(), not sort keys", pkg/device/nvidia/device.go:1070 `isMutex && dev.Used > 0`이면 후보 제외, pkg/util/util.go
+  IsValidGPUSchedulerPolicy 주석이 "mutex,topology-aware"를 유효 예시로 명시. 반영: ① mutex 정의 "전용으로 요구" →
+  "이용 중이지 않은 GPU만 할당받는"(단독 지정 시에는 Less()에서 busy-first 정렬도 수행하나 본문 미기재) ② 조합 서술을
+  "binpack/spread는 정렬 기준, mutex는 Filter — 서로 다른 부류의 조합이 의미"로 구체화, 예시 `binpack,mutex`.
+  정렬 체인/Filter 구분은 v2.11.0 코드 기준이며 v2.10.0 당시 동작과의 차이는 미확인.
+- **2026-12-11 1.3을 Annotation 개조식 중심으로 재구성** (사용자 제안 "gpu-scheduler-policy, node-nvidia-score도 *로 목차로",
+  KR/EN 동시, 미커밋): bullet 5개로 통합 — use-gputype(예시 포함), nouse-gputype, use/nouse-gpuuuid,
+  `hami.io/gpu-scheduler-policy`(binpack/spread/mutex 역할 + 기본값 spread + v2.10.0 쉼표 조합 — 기존 [File 3] 설명 문단에서 흡수),
+  `hami.io/node-nvidia-score`(Device Plugin이 Node에 기록, NVML GPU 쌍 연결 점수). 각 bullet에 지정/기록 주체 명시(Pod에 지정 vs
+  Node에 기록). [File 3] 설명 문단은 한 문장으로 축소, Topology 문단은 점수화 세부를 bullet에 넘기고 흐름(ENABLE_TOPOLOGY_SCORE →
+  기록 시작, topology-aware 지정 → NVLink 집합 우선)만 남김. spread 기본값은 Chart values.yaml 기준(기존 기록과 일치).
+- **2026-12-11 GPU 선택 절을 `### 1.3. GPU Scheduling`으로 전진 배치** (사용자 제안 "1.5를 1.3으로 + Scheduling 계열 제목",
+  KR/EN 동시, 미커밋): 구 1.5(GPU 선택)를 1.2(Library 전달) 뒤로 이동하고 제목을 "GPU Scheduling"으로 변경
+  (사용자 안 "Scheduling 전략" 대신 본문 용어 "Device Scheduling 정책"과 맞는 중립 제목 선택). 근거: 1.4.1 장치 정체성 문단과
+  1.5(MIG)의 [File 8~9]가 binpack/spread/gpu-scheduler-policy를 선참조하던 문제 해소 — 이동 후 모두 후방 참조.
+  재번호: HAMi-core Mode 1.3→1.4(하위 1.4.1~1.4.3), MIG Mode 1.4→1.5(하위 1.5.1~1.5.2), 1.6/1.7 유지.
+  File: 구 10(GPU 선택 예제)→3, 구 3~9→4~10, 11 유지. Shell 번호는 등장 순서 불변. 상호참조 2곳(1.5.1과 1.5.2, 1.5.2의
+  [Shell 5]와 [Shell 6]) 갱신, 조사 재점검(4곳 교정). 최종 구성: 1.1 vGPU 설정 / 1.2 Library 전달 / 1.3 GPU Scheduling /
+  1.4 HAMi-core Mode / 1.5 MIG Mode / 1.6 Health Check / 1.7 Karpenter.
+- **2026-12-11 [File 1] gpu 2로 변경** (사용자 요청, KR/EN 동시, 미커밋): 예제의 `nvidia.com/gpu: 1` → `2`, 설명 문단을
+  "vGPU 두 개 요청 + gpumem/gpucores는 Container 전체가 아니라 vGPU 하나에 적용되는 제한(각각 3000MiB, 30%)"으로 재작성
+  (처음의 "합산되지 않고 동일 적용" 표현은 사용자 지적으로 적용 단위 중심으로 재수정).
+  배치 규칙(서로 다른 물리 GPU에 하나씩)은 1.3.1 장치 정체성 문단 전담 유지(2026-12-08 흡수 기록) — 개요에서 중복 서술하지 않음.
+- **2026-12-11 whole GPU 실측 블록 제거 + 전체 재번호** (사용자 "굳이 실험까지 보여줄 필요 있나" → 요약 유지안 적용, KR/EN 동시, 미커밋):
+  1.3.1의 [File 5](hami-wholegpu-test.yaml), [Shell 2](비활성화 확인), 설명 2문단을 삭제하고 2문장 요약(주입 예외 + CUDA_DISABLE_CONTROL)만
+  [File 4] 설명 뒤에 유지. Helm disableHAMiCoreForWholeGPU 설정, Scaling 1 조건, vgpu-monitor NVML Metric 세부는 본문에서 제외
+  (근거는 2026-11-22 기록 유지, 실측 dump는 manifests/hami-core/hami-wholegpu-test.yaml과 함께 보관).
+  재번호: File 6~12 → 5~11, Shell 3~9 → 2~8. 조사 전수 점검(은/는 8곳 자동 교정, "[Shell 6]과"→"[Shell 5]와" 1곳).
+  결과: File 1~11, Shell 1~8. 2026-12-08 해체 기록의 "File 5~12, Shell 전체 번호 유지"는 이 변경으로 다시 이동됨.
+- **2026-12-11 1.2 Mount bullet 3개 보강 + 용어 표기** (사용자 요청, KR/EN 동시, 미커밋): ① `/etc/ld.so.preload` bullet 풀어쓰기 —
+  "Dynamic Linker가 먼저 Load할 Library 목록을 담는 파일" 정의 + 파일 내용이 `/usr/local/vgpu/libvgpu.so` 한 줄([Shell 1] 실측과 일치)이고
+  첫 bullet의 Mount로 Container 같은 경로의 HAMi-core를 가리킨다는 연결 명시. ② `/usr/local/vgpu` bullet에 공유 Cache 역할
+  한 문장 추가 — 모든 CUDA Process의 Memory/SM 사용량 집계 공유 + vgpu-monitor가 Host에서 읽어 Metric 노출(상세는 1.3.2
+  Shared Memory Region 문단 전담). ③ `/usr/local/vgpu/libvgpu.so` bullet 풀어쓰기 — Device Plugin이 시작 시 Host에 복사해 둔
+  파일이 같은 경로로 전달됨 + 읽기 전용 이유("Container 안 Code의 Library 수정 방지"는 RO Mount 사실에서의 추론, 소스 주석 근거 아님).
+  ④ 본문의 "동적 링커" 3곳을 "Dynamic Linker"로 표기 변경 (EN은 기존 dynamic linker 유지).
+  ⑤ `/tmp/vgpulock` bullet 풀어쓰기 — 기존 "용도는 이름 기반 서술, 소스 재확인 필요"(2026-11-06) 항목 해소: HAMi-core main 소스
+  (hostpid_fallback_lock.h: `/tmp/vgpulock/hostpid` flock, "exclusive NVML PID-discovery window" 주석, hostpid_broker.h:
+  broker.sock) 확인 결과 Host PID 조회(NVML에서 자기 Process 식별) 등 Node 수준 직렬화용 Lock Directory. 본문은
+  "Host PID 조회처럼 Node 수준의 직렬화가 필요한 작업의 상호 배제"로 서술 — HAMi-core는 main 기준이며 v2.11.0 Image 커밋과
+  미대조(기존 관례와 동일).
 - **2026-12-09 Library 전달을 `### 1.2. Library 전달` 절로 분리 + [Figure 2] 신규** (사용자 제안 "Library 내용은 MIG에도 공통이니
   vGPU 설정 다음 독립 절로 + 그림 추가 + HAMi-core 절에서 그림 참조", KR/EN 동시, 미커밋):
   ① 구 1.2.1(HAMi-core 주입)의 Library 3종 목록, Bind Mount 주체 문단, Driver Library(jit-cdi) 문단, HAMi-core 전달 문단
