@@ -112,6 +112,7 @@ fastpath_endpoint = "fast-sandbox-fastpath.opensandbox-system.svc:9090"  # Fast 
 * **gateway** : Server가 Ingress Gateway의 주소를 반환하며, Client의 요청은 Gateway를 통해서 Sandbox로 중계된다. Gateway는 Header 또는 URI에 포함된 Route 정보를 기반으로 대상 Sandbox를 찾는다.
 
 ```shell {caption="[Shell 1] Sandbox 생성과 Exec 호출"}
+# Create a sandbox running an HTTP server as its entrypoint
 $ curl -s -X POST http://127.0.0.1:18080/sandboxes -H "OPEN-SANDBOX-API-KEY: $API_KEY" -H "Content-Type: application/json" -d '{
     "image": {"uri": "python:3.12-alpine"},
     "entrypoint": ["python3", "-m", "http.server", "8080"],
@@ -125,6 +126,7 @@ $ curl -s -X POST http://127.0.0.1:18080/sandboxes -H "OPEN-SANDBOX-API-KEY: $AP
         "state": "Running",
 ...
 
+# Issue the endpoint and headers for the execd port (44772)
 $ curl -s http://127.0.0.1:18080/sandboxes/3a81e698-c425-4450-a552-84771f459fd5/endpoints/44772 -H "OPEN-SANDBOX-API-KEY: $API_KEY" | python3 -m json.tool
 {
     "endpoint": "sandbox-gateway.alpha-dev.kr.krmt.io",
@@ -134,6 +136,7 @@ $ curl -s http://127.0.0.1:18080/sandboxes/3a81e698-c425-4450-a552-84771f459fd5/
     }
 }
 
+# Execute a command inside the sandbox through the gateway
 $ curl -sN -X POST http://127.0.0.1:18081/command \
     -H "OpenSandbox-Ingress-To: 3a81e698-c425-4450-a552-84771f459fd5-44772" \
     -H "OpenSandbox-Secure-Access: oWRiq7Am4ylQ0rUES_rixDcjrHVVsSvD" \
@@ -142,56 +145,69 @@ $ curl -sN -X POST http://127.0.0.1:18081/command \
 {"type":"ping","text":"pong","timestamp":1796889165432}
 {"type":"stdout","text":"42\n","timestamp":1796889165443}
 {"type":"execution_complete","exit_code":0,"execution_time":12,"timestamp":1796889165443}
+
+# Gateway logs for the Exec path
+$ kubectl -n addon-opensandbox logs deploy/opensandbox-ingress-gateway --since=1m
+{"level":"info","ts":"2026-12-10T07:52:45.365Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/ping","client":"127.0.0.1","uri":"/ping","method":"GET"}
+{"level":"info","ts":"2026-12-10T07:52:45.429Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/command","client":"127.0.0.1","uri":"/command","method":"POST"}
 ```
 
 [Shell 1]은 Lifecycle API로 Sandbox를 생성하고, 생성된 Sandbox에 Gateway를 경유하여 명령 실행을 요청한 실측 결과이다. 실측은 EKS Cluster에 설치된 OpenSandbox v1.2.1 환경에서 수행했으며, Server와 Gateway는 각각 `127.0.0.1`의 `18080`, `18081` Port로 Port-forward한 상태이다. Endpoint API에 Port를 지정하면 Gateway 주소와 함께 요청마다 그대로 전달해야 하는 두 Header가 발급되는데, `44772`는 Sandbox Pod에 주입된 execd의 Port이기 때문에 이 Route로 전달하는 `POST /command`가 Exec API의 실체이다. 응답은 SSE Stream으로 전달되며, 명령의 접수 (`init`), stdout 출력, 종료 코드 (`execution_complete`) 가 Event로 흘러온다.
 
+Gateway는 중계에 성공한 요청마다 Route로 찾은 대상 Pod의 주소와 Port (`target`), 요청자 (`client`), 요청 URI가 담긴 `ingress requested` 로그를 남기며, Exec 경로의 `/ping`과 `/command`가 execd의 Port인 `44772`로 중계된 것을 확인할 수 있다.
+
 ```shell {caption="[Shell 2] HTTP Server 접근과 Gateway의 요청 로그"}
+# Access the HTTP server (8080) inside the sandbox through the gateway
 $ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:18081/ \
     -H "OpenSandbox-Ingress-To: 3a81e698-c425-4450-a552-84771f459fd5-8080" \
     -H "OpenSandbox-Secure-Access: oWRiq7Am4ylQ0rUES_rixDcjrHVVsSvD"
 200
 
-$ kubectl -n addon-opensandbox logs deploy/opensandbox-ingress-gateway --since=10m
-{"level":"info","ts":"2026-12-10T07:52:45.365Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/ping","client":"127.0.0.1","uri":"/ping","method":"GET"}
-{"level":"info","ts":"2026-12-10T07:52:45.429Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/command","client":"127.0.0.1","uri":"/command","method":"POST"}
-{"level":"info","ts":"2026-12-10T07:52:58.868Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/ping","client":"127.0.0.1","uri":"/ping","method":"GET"}
+# Gateway log for the HTTP access
+$ kubectl -n addon-opensandbox logs deploy/opensandbox-ingress-gateway --tail=1
 {"level":"info","ts":"2026-12-10T07:52:58.928Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:8080/","client":"127.0.0.1","uri":"/","method":"GET"}
 ```
 
-[Shell 2]는 같은 Sandbox가 Entrypoint로 실행 중인 HTTP Server (8080) 에 접근한 결과와, 두 Shell의 요청이 Gateway에 남긴 로그를 나타내고 있다. Gateway는 중계에 성공한 요청마다 Route로 찾은 대상 Pod의 주소와 Port (`target`), 요청자 (`client`), 요청 URI가 담긴 `ingress requested` 로그를 남긴다. 같은 Sandbox라도 Route Header의 Port에 따라서 execd (`44772`) 와 HTTP Server (`8080`) 로 서로 다른 대상에 중계된 것을 로그에서 확인할 수 있다.
+[Shell 2]는 같은 Sandbox가 Entrypoint로 실행 중인 HTTP Server (8080) 에 접근한 결과와 그 요청의 Gateway 로그를 나타내고 있다. [Shell 1]의 Exec 요청이 execd의 `44772`로 중계된 것과 달리 이번 요청은 같은 Sandbox의 `8080`으로 중계되어, Gateway가 Route Header의 Port에 따라서 대상을 구분하는 것을 확인할 수 있다.
 
 Gateway Mode에서는 **OSEP-0011 Secure Access**를 통해서 Route 정보의 위변조를 방지할 수 있다. Server와 Gateway가 HMAC-SHA256 서명 Key Ring을 공유하며, Server가 서명한 Route Token을 Gateway가 검증하는 구조이다. Key Ring은 다수의 Key와 Active Key 지정을 지원하기 때문에 무중단 Key Rotation이 가능하다. 서명 Key는 Kubernetes Secret을 통해서 환경변수로 주입되며, Key 원문이 설정 파일이나 Pod Args에 노출되지 않도록 설계되어 있다.
 
 ```shell {caption="[Shell 3] Ingress Gateway의 요청 거부 응답"}
+# Request without the secure access token
 $ curl -s -i http://127.0.0.1:18081/ -H "OpenSandbox-Ingress-To: 3a81e698-c425-4450-a552-84771f459fd5-8080" | sed -n '1p;$p'
 HTTP/1.1 401 Unauthorized
 OpenSandbox Ingress: signature: signature required for this sandbox
 
+# Request with a mismatched token
 $ curl -s -i http://127.0.0.1:18081/ -H "OpenSandbox-Ingress-To: 3a81e698-c425-4450-a552-84771f459fd5-8080" -H "OpenSandbox-Secure-Access: wrong" | sed -n '1p;$p'
 HTTP/1.1 401 Unauthorized
 OpenSandbox Ingress: signature: secure access header mismatch
 
+# Route to a nonexistent sandbox
 $ curl -s -i http://127.0.0.1:18081/ -H "OpenSandbox-Ingress-To: 00000000-dead-beef-0000-000000000000-8080" | sed -n '1p;$p'
 HTTP/1.1 404 Not Found
 OpenSandbox Ingress: sandbox not found: 00000000-dead-beef-0000-000000000000
 
+# Request without the route header
 $ curl -s -i http://127.0.0.1:18081/ | sed -n '1p;$p'
 HTTP/1.1 400 Bad Request
 OpenSandbox Ingress: invalid ingress route: invalid host: 127.0.0.1:18081
 ```
 
-[Shell 3]은 Gateway가 요청을 거부하는 경우들을 나타내고 있다. Secure Access가 활성화된 Sandbox에 Token이 없거나 일치하지 않는 요청은 401로, Route가 가리키는 Sandbox가 존재하지 않는 요청은 404로 거부된다. Route Header가 없는 요청은 Host 이름에서 Route 추출을 시도하다 실패하여 400으로 거부된다. 거부 사유는 응답 Body로만 전달되고 거부된 요청은 INFO Level의 Gateway 로그에 남지 않기 때문에, [Shell 2]의 `ingress requested` 로그는 중계에 성공한 요청만 나타낸다.
+[Shell 3]은 Gateway가 요청을 거부하는 경우들을 나타내고 있다. Secure Access가 활성화된 Sandbox에 Token이 없거나 일치하지 않는 요청은 401로, Route가 가리키는 Sandbox가 존재하지 않는 요청은 404로 거부된다. Route Header가 없는 요청은 Host 이름에서 Route 추출을 시도하다 실패하여 400으로 거부된다. 거부 사유는 응답 Body로만 전달되고 거부된 요청은 INFO Level의 Gateway 로그에 남지 않기 때문에, [Shell 1]과 [Shell 2]의 `ingress requested` 로그는 중계에 성공한 요청만 나타낸다.
 
 Gateway는 Sandbox Traffic의 유일한 관문이라는 위치 특성 때문에 Ingress 중계 외의 역할도 수행한다. Fast Sandbox의 Idle-Pause/Wake-on-Access(OSEP-0024)에서 Sandbox별 마지막 활동 시각을 기록하는 Activity Source와, Pause된 Sandbox로 향하는 요청을 복원이 완료될 때까지 Parking하는 Wake 주체가 모두 Gateway이다.
 
 ```shell {caption="[Shell 4] Gateway가 기록하는 Sandbox Activity"}
+# Activity key recorded by the gateway
 $ kubectl -n addon-opensandbox exec deploy/opensandbox-redis -- redis-cli --scan
 opensandbox:activity:3a81e698-c425-4450-a552-84771f459fd5
 
+# Last activity time (epoch milliseconds)
 $ kubectl -n addon-opensandbox exec deploy/opensandbox-redis -- redis-cli GET opensandbox:activity:3a81e698-c425-4450-a552-84771f459fd5
 1796889178868
 
+# Remaining TTL (activity_ttl_seconds: 1800)
 $ kubectl -n addon-opensandbox exec deploy/opensandbox-redis -- redis-cli TTL opensandbox:activity:3a81e698-c425-4450-a552-84771f459fd5
 1717
 ```
@@ -211,6 +227,21 @@ $ kubectl -n addon-opensandbox exec deploy/opensandbox-redis -- redis-cli TTL op
 | `forward` | CONNECT Relay | 모든 Sandbox의 모든 TCP 연결을 지정된 Upstream Proxy로 강제 중계. `networkPolicy` 유무와 무관하게 모든 Sandbox에 Sidecar 주입 |
 
 ```shell {caption="[Shell 5] Domain 허용/거부 집행과 동적 allow Set"}
+# Create a sandbox whose entrypoint loops curl to an allowed and a denied domain
+$ curl -s -X POST http://127.0.0.1:18080/sandboxes -H "OPEN-SANDBOX-API-KEY: $API_KEY" -H "Content-Type: application/json" -d '{
+    "image": {"uri": "curlimages/curl:latest"},
+    "entrypoint": ["sh", "-c", "sleep 10; while true; do echo \"--- allowed pypi.org:\"; curl -sS -o /dev/null -w \"%{http_code}\\n\" -m 5 https://pypi.org/ 2>&1; echo \"--- denied example.com:\"; curl -sS -o /dev/null -w \"%{http_code}\\n\" -m 5 https://example.com/ 2>&1; sleep 30; done"],
+    "timeout": 1800,
+    "resourceLimits": {"cpu": "250m", "memory": "256Mi"},
+    "networkPolicy": {"defaultAction": "deny", "egress": [{"action": "allow", "target": "pypi.org"}]}
+  }' | python3 -m json.tool
+{
+    "id": "f1999826-766a-46bf-84b7-3bb60b4a4ceb",
+    "status": {
+        "state": "Running",
+...
+
+# stdout of the entrypoint: curl results for the allowed and denied domains
 $ kubectl -n opensandbox logs f1999826-766a-46bf-84b7-3bb60b4a4ceb-0 -c sandbox --tail=6
 000
 --- allowed pypi.org:
@@ -219,11 +250,13 @@ $ kubectl -n opensandbox logs f1999826-766a-46bf-84b7-3bb60b4a4ceb-0 -c sandbox 
 curl: (6) Could not resolve host: example.com
 000
 
+# Egress sidecar logs for the denied and allowed domains
 $ kubectl -n opensandbox logs f1999826-766a-46bf-84b7-3bb60b4a4ceb-0 -c egress | grep -E 'question=\\"example.com\\"|egress outbound' | tail -3
 {"level":"info","ts":"2026-12-10T07:37:42.879Z","logger":"opensandbox.egress","msg":"egress outbound","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb","opensandbox.event":"egress.outbound","target.host":"pypi.org","target.ips":["2a04:4e42::223","2a04:4e42:600::223","2a04:4e42:400::223","2a04:4e42:200::223"]}
 {"level":"warn","ts":"2026-12-10T07:37:43.000Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
 {"level":"warn","ts":"2026-12-10T07:37:43.000Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
 
+# Resolved IPs of the allowed domain in the dynamic allow set
 $ kubectl -n opensandbox exec f1999826-766a-46bf-84b7-3bb60b4a4ceb-0 -c egress -- nft list set inet opensandbox dyn_allow_v4
 table inet opensandbox {
 	set dyn_allow_v4 {
@@ -235,7 +268,7 @@ table inet opensandbox {
 }
 ```
 
-[Shell 5]는 `defaultAction`을 `deny`로 두고 `pypi.org`만 허용하는 `networkPolicy`로 생성한 Sandbox에서, 허용 Domain과 거부 Domain의 요청 결과와 Egress Sidecar의 집행 로그를 나타내고 있다. Sandbox 내부에서 `pypi.org` 요청은 200으로 성공하지만, `example.com`은 DNS 해석 단계에서 차단되어 curl이 주소를 찾지 못한다. Sidecar 로그에서 거부된 질의는 `[dns] denied by policy` Warn 로그로, 허용된 질의는 해석된 IP 목록이 담긴 `egress outbound` Event로 남는다. Cluster DNS의 Search Domain이 붙은 중간 질의 (`pypi.org.opensandbox.svc.cluster.local` 등) 도 Policy에 매칭되지 않아 거부 로그로 남기 때문에, 허용 Domain의 질의에도 거부 로그가 섞여 나타난다. 허용 Domain의 해석 IP는 nftables의 `dyn_allow_v4` Set에 TTL과 함께 추가되어, Domain 단위 허용이 IP 단위의 nftables 집행으로 이어진다.
+[Shell 5]는 `defaultAction`을 `deny`로 두고 `pypi.org`만 허용하는 `networkPolicy`와 함께, 허용 Domain과 거부 Domain에 반복해서 curl을 수행하는 Entrypoint로 Sandbox를 생성하고 집행 결과를 확인한 실측이다. Sandbox 내부에서 `pypi.org` 요청은 200으로 성공하지만, `example.com`은 DNS 해석 단계에서 차단되어 curl이 주소를 찾지 못한다. Sidecar 로그에서 거부된 질의는 `[dns] denied by policy` Warn 로그로, 허용된 질의는 해석된 IP 목록이 담긴 `egress outbound` Event로 남는다. Cluster DNS의 Search Domain이 붙은 중간 질의 (`pypi.org.opensandbox.svc.cluster.local` 등) 도 Policy에 매칭되지 않아 거부 로그로 남기 때문에, 허용 Domain의 질의에도 거부 로그가 섞여 나타난다. 허용 Domain의 해석 IP는 nftables의 `dyn_allow_v4` Set에 TTL과 함께 추가되어, Domain 단위 허용이 IP 단위의 nftables 집행으로 이어진다.
 
 Egress 집행에서 주목할 부분은 **신뢰할 수 없는 Code를 전제로 한 Bootstrap 순서**이다. Kubernetes에서는 `egress-init` Init Container가 Workload Container가 시작되기 전에 Default-Deny nftables Fence를 먼저 설치하고, Egress Sidecar가 초기화를 완료하면 Fence를 실제 Policy로 원자적으로 교체한다. 이를 통해서 Sandbox Code가 Sidecar 초기화 이전의 시간 틈새를 이용하여 외부로 접근하는 것을 차단한다. 이는 협조적인 Workload를 전제로 하는 Service Mesh의 Sidecar 주입과 구별되는 지점이다.
 
@@ -250,25 +283,29 @@ Sandbox별 `networkPolicy`의 상세 Spec과 Volume, Snapshot을 포함한 Batch
 [Text 3]은 Node Agent가 File 또는 Object Storage Sink에 기록을 적재하는 경로 구조를 나타내고 있다. Node Agent는 각 Node에서 Sandbox Container의 Log와 함께, Opt-In으로 eBPF 기반 Syscall 기록과 Fast Sandbox의 VM Console 출력을 수집하는 DaemonSet이다. Fluentd 같은 일반 Log Aggregator가 Pod를 기준으로 Log를 검색 백엔드에 전달하는 것과 달리, Node Agent는 종료된 Sandbox의 행위 증적을 `sandboxId`를 기준으로 아카이브한다. 신뢰할 수 없는 Code 실행 플랫폼에서 Abuse 조사나 Compliance 증적처럼 "이 Sandbox가 무엇을 출력하고 어떤 Syscall을 실행했는가"를 종료 후에 추적하는 용도이다.
 
 ```shell {caption="[Shell 6] Node Agent의 Sandbox 기록 적재 확인"}
+# Storage layout keyed by sandbox_id
 $ kubectl -n addon-opensandbox exec opensandbox-alpha-kr-dev-opensandbox-node-agent-5j2wt -- \
     find /var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5
 /var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5
 /var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5/4fbac278-c571-4d9e-a5c5-219028a0dc29
 /var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5/4fbac278-c571-4d9e-a5c5-219028a0dc29/sandbox.log
 
+# Exec records from [Shell 1]: the executed command itself and its lifecycle, queried by command_id
 $ kubectl -n addon-opensandbox exec opensandbox-alpha-kr-dev-opensandbox-node-agent-5j2wt -- \
-    tail -8 /var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5/4fbac278-c571-4d9e-a5c5-219028a0dc29/sandbox.log
-2026-12-10T07:52:29.285636594Z stdout {"level":"info","ts":"2026-12-10T07:52:29.285Z","msg":"oom: watching for OOM kills (source=cgroup-v2, cgroup=/, interval=5s)"}
-2026-12-10T07:52:45.367819416Z stdout {"level":"info","ts":"2026-12-10T07:52:45.367Z","msg":"http: GET /ping"}
-2026-12-10T07:52:45.430189801Z stdout {"level":"info","ts":"2026-12-10T07:52:45.430Z","msg":"http: POST /command"}
+    grep 0f298014353642e1a7e4bee8aa3ec1d6 /var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5/4fbac278-c571-4d9e-a5c5-219028a0dc29/sandbox.log
 2026-12-10T07:52:45.430967097Z stdout {"level":"info","ts":"2026-12-10T07:52:45.430Z","msg":"command: received python3 -c \"print(21 * 2)\"","command_id":"0f298014353642e1a7e4bee8aa3ec1d6"}
 2026-12-10T07:52:45.431592277Z stdout {"level":"info","ts":"2026-12-10T07:52:45.431Z","msg":"sse: OnExecuteInit write type=init text=0f298014353642e1a7e4bee8aa3ec1d6","command_id":"0f298014353642e1a7e4bee8aa3ec1d6"}
 2026-12-10T07:52:45.443630619Z stdout {"level":"info","ts":"2026-12-10T07:52:45.443Z","msg":"sse: OnExecuteComplete write type=execution_complete elapsed_ms=12","command_id":"0f298014353642e1a7e4bee8aa3ec1d6"}
-2026-12-10T07:52:58.869340059Z stdout {"level":"info","ts":"2026-12-10T07:52:58.869Z","msg":"http: GET /ping"}
+
+# HTTP access log of the request relayed by the gateway in [Shell 2]
+$ kubectl -n addon-opensandbox exec opensandbox-alpha-kr-dev-opensandbox-node-agent-5j2wt -- \
+    grep " stderr " /var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5/4fbac278-c571-4d9e-a5c5-219028a0dc29/sandbox.log
 2026-12-10T07:52:58.932112069Z stderr 10.210.74.112 - - [10/Dec/2026 07:52:58] "GET / HTTP/1.1" 200 -
 ```
 
-[Shell 6]은 [Shell 1]의 Sandbox가 생성된 Node의 Node Agent Pod에서 적재 구조를 확인한 실측 결과이다. [Text 3]의 경로 구조대로 Cluster 이름, Namespace, `sandbox_id`, `pod_uid` 아래에 `sandbox` Container의 로그가 쌓이며, 첫 세대의 기록은 generation 접미사 없이 `sandbox.log`로 기록된다. 각 줄에는 수집 시각과 stdout/stderr 스트림 구분이 함께 붙는다. 파일에는 [Shell 1]에서 실행한 명령이 execd의 `command: received` 로그로 `command_id`와 함께 남아 있고, [Shell 2]에서 Gateway (`10.210.74.112`) 가 중계한 HTTP 접근 로그도 이어진다. Node Agent 자체의 stdout은 기동 배너 외의 로그를 남기지 않기 때문에, 수집의 결과는 로그가 아니라 이 적재 경로에서 확인한다.
+[Shell 6]은 [Shell 1]의 Sandbox가 생성된 Node의 Node Agent Pod에서 적재 구조를 확인한 실측 결과이다. [Text 3]의 경로 구조대로 Cluster 이름, Namespace, `sandbox_id`, `pod_uid` 아래에 `sandbox` Container의 로그가 쌓이며, 첫 세대의 기록은 generation 접미사 없이 `sandbox.log`로 기록된다. 각 줄에는 수집 시각과 stdout/stderr 스트림 구분이 함께 붙는다.
+
+적재된 파일에서 [Shell 1]의 Exec는 `command_id`로 조회할 수 있으며, 실행한 명령 자체 (`command: received`) 와 실행 Event가 execd의 로그로 남는다. 다만 명령의 stdout (`42`) 은 SSE Stream으로 Client에게만 전달되기 때문에 적재 파일에는 남지 않는다. [Shell 2]에서 Gateway (`10.210.74.112`) 가 중계한 요청은 HTTP Server의 접근 로그로 남는다. Node Agent 자체의 stdout은 기동 배너 외의 로그를 남기지 않기 때문에, 수집의 결과는 로그가 아니라 이 적재 경로에서 확인한다.
 
 경로의 최상위가 Pod가 아니라 `sandbox_id`인 이유는 Sandbox와 Pod가 1:1이 아니기 때문이다. Pause/Resume은 Pod를 제거하고 재생성하는 방식이기 때문에 하나의 Sandbox가 수명 동안 여러 Pod를 거치며, 세대가 바뀐 Pod의 기록은 `pod_uid`와 `generation`으로 구분되어 같은 `sandbox_id` 아래에 모인다. Pool의 Pre-Warmed Pod는 생성 시점에는 소유 Sandbox가 정해지지 않기 때문에 할당 전까지 수집에서 제외되고, 할당된 이후부터 해당 Sandbox의 기록으로 수집된다. Fast Sandbox의 VM Console 출력은 Container Log가 아니기 때문에 Pod 기준 수집 체계로는 모을 수 없는 기록이다.
 

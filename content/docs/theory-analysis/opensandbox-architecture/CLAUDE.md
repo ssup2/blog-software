@@ -16,6 +16,22 @@ sandbox-istio-egress-hardening-notes.md)은 본문이 아닌 참고 자료.
 
 ## 문서 구성 및 상태
 
+- **2026-12-11 [Shell 1~6] 모든 명령어에 영문 주석 추가** (사용자 요청, KR/EN 동시, 미커밋): 명령어 18개 각각의 위에
+  `# ...` 한 줄 주석 (kubernetes-hami 글 [Shell 2] webhook 주석과 같은 영문 스타일). 출력은 변경 없음.
+  이어서 사용자 요청으로 [Shell 5] 맨 앞에 Egress Sandbox 생성 명령 추가 — curl loop Entrypoint(allowed pypi.org / denied
+  example.com)와 networkPolicy가 블록 안에 보여서 로그의 출처가 자명해짐. 표시 명령은 실제 실행과 동일하되 metadata 필드만
+  생략([Shell 1] 생성 명령과 같은 관례), 출력은 json.tool 앞 4줄 + `...` 발췌. 설명 문단 첫 문장도 생성 포함으로 갱신.
+- **2026-12-11 [Shell 6]을 동작별 grep 조회로 재구성 + stdout 미적재 확인** (사용자 "exec(command) 로그와 어떤 명령어였는지도
+  남겨달라", KR/EN 동시, 미커밋): tail -8을 두 개의 조회로 교체 — ① `grep <command_id>`: [Shell 1]에서 실행한 명령 자체
+  (`command: received python3 -c "print(21 * 2)"`)와 실행 Event(OnExecuteInit/Complete) 3줄 ② `grep " stderr "`: [Shell 2]의
+  Gateway 중계 HTTP 접근 로그 1줄. **실측 확인(2026-12-11, 보존된 적재 파일 재조회)**: 명령의 stdout(`42`)은 적재 파일에 없음
+  (grep exit 1) — SSE Stream으로 Client에게만 전달. 설명 문단에 "stdout은 적재되지 않는다" 명시, 구조/내용으로 2분할.
+  dumps/nodeagent/exec-evidence.txt에 grep 결과 추가.
+- **2026-12-11 Gateway 로그를 동작별로 분리** (사용자 요청 "command 실행과 HTTP 접근 각각의 로그로", KR/EN 동시, 미커밋):
+  [Shell 2]에 몰려 있던 Gateway 로그 4줄을 분리 — [Shell 1] 끝에 Exec 경로 로그 2줄(/ping, /command → 44772, `--since=1m`),
+  [Shell 2]에 HTTP 접근 로그 1줄(GET / → 8080, `--tail=1`). 07:52:58의 상태 확인용 /ping 1줄은 발췌에서 제외.
+  `ingress requested` 필드 정의 문장은 로그가 처음 나오는 [Shell 1] 설명으로 이동(문단 1042B라 SSE 설명과 로그 설명 사이에서 2분할),
+  [Shell 2] 설명은 44772 vs 8080 대비만 담당, [Shell 3] 설명의 참조를 "[Shell 1]과 [Shell 2]의 로그"로 갱신.
 - **2026-12-10 실작업 흐름 중심으로 Shell 재구성** (사용자 "부팅 로그보다 실제 동작 로그 — 생성하고 명령 날리는(tool 호출) 흐름",
   KR/EN 동시, 미커밋): Sandbox 3a81e698(python:3.12-alpine + http.server, secureAccess)로 전체 재실측.
   ① [Shell 1] 생성(POST /sandboxes) → endpoints/44772 발급 → Gateway 경유 `POST /command` SSE(init/ping/stdout 42/
