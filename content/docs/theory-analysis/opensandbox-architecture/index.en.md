@@ -112,9 +112,92 @@ The differences between the three paths are summarized as follows.
 * **direct** : The server directly returns the sandbox address, and the client accesses the sandbox directly.
 * **gateway** : The server returns the ingress gateway address, and client requests are relayed to the sandbox through the gateway. The gateway finds the target sandbox based on route information included in a header or the URI.
 
+```shell {caption="[Shell 1] Creating a sandbox and calling Exec"}
+$ curl -s -X POST http://127.0.0.1:18080/sandboxes -H "OPEN-SANDBOX-API-KEY: $API_KEY" -H "Content-Type: application/json" -d '{
+    "image": {"uri": "python:3.12-alpine"},
+    "entrypoint": ["python3", "-m", "http.server", "8080"],
+    "timeout": 3600,
+    "secureAccess": true,
+    "resourceLimits": {"cpu": "500m", "memory": "512Mi"}
+  }' | python3 -m json.tool
+{
+    "id": "3a81e698-c425-4450-a552-84771f459fd5",
+    "status": {
+        "state": "Running",
+...
+
+$ curl -s http://127.0.0.1:18080/sandboxes/3a81e698-c425-4450-a552-84771f459fd5/endpoints/44772 -H "OPEN-SANDBOX-API-KEY: $API_KEY" | python3 -m json.tool
+{
+    "endpoint": "sandbox-gateway.alpha-dev.kr.krmt.io",
+    "headers": {
+        "OpenSandbox-Ingress-To": "3a81e698-c425-4450-a552-84771f459fd5-44772",
+        "OpenSandbox-Secure-Access": "oWRiq7Am4ylQ0rUES_rixDcjrHVVsSvD"
+    }
+}
+
+$ curl -sN -X POST http://127.0.0.1:18081/command \
+    -H "OpenSandbox-Ingress-To: 3a81e698-c425-4450-a552-84771f459fd5-44772" \
+    -H "OpenSandbox-Secure-Access: oWRiq7Am4ylQ0rUES_rixDcjrHVVsSvD" \
+    -H "Content-Type: application/json" -d '{"command": "python3 -c \"print(21 * 2)\""}'
+{"type":"init","text":"0f298014353642e1a7e4bee8aa3ec1d6","timestamp":1796889165431}
+{"type":"ping","text":"pong","timestamp":1796889165432}
+{"type":"stdout","text":"42\n","timestamp":1796889165443}
+{"type":"execution_complete","exit_code":0,"execution_time":12,"timestamp":1796889165443}
+```
+
+[Shell 1] shows a measured result of creating a sandbox through the lifecycle API and requesting command execution on the created sandbox through the gateway. The measurement was performed on OpenSandbox v1.2.1 installed on an EKS Cluster, with the server and the gateway port-forwarded to `127.0.0.1` ports `18080` and `18081` respectively. Specifying a port on the endpoint API issues the gateway address together with the two headers that must be passed as-is on every request, and since `44772` is the port of execd injected into the sandbox pod, the `POST /command` sent over this route is the substance of the Exec API. The response is delivered as an SSE stream, where the acceptance of the command (`init`), the stdout output, and the exit code (`execution_complete`) flow in as events.
+
+```shell {caption="[Shell 2] Accessing the HTTP server and the request logs of the Gateway"}
+$ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:18081/ \
+    -H "OpenSandbox-Ingress-To: 3a81e698-c425-4450-a552-84771f459fd5-8080" \
+    -H "OpenSandbox-Secure-Access: oWRiq7Am4ylQ0rUES_rixDcjrHVVsSvD"
+200
+
+$ kubectl -n addon-opensandbox logs deploy/opensandbox-ingress-gateway --since=10m
+{"level":"info","ts":"2026-12-10T07:52:45.365Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/ping","client":"127.0.0.1","uri":"/ping","method":"GET"}
+{"level":"info","ts":"2026-12-10T07:52:45.429Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/command","client":"127.0.0.1","uri":"/command","method":"POST"}
+{"level":"info","ts":"2026-12-10T07:52:58.868Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/ping","client":"127.0.0.1","uri":"/ping","method":"GET"}
+{"level":"info","ts":"2026-12-10T07:52:58.928Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:8080/","client":"127.0.0.1","uri":"/","method":"GET"}
+```
+
+[Shell 2] shows the result of accessing the HTTP server (8080) that the same sandbox runs as its entrypoint, together with the logs that the requests of the two Shells left on the gateway. For every successfully relayed request, the gateway leaves an `ingress requested` log containing the address and port of the target pod found by the route (`target`), the requester (`client`), and the request URI. The logs confirm that, even for the same sandbox, requests are relayed to different targets — execd (`44772`) and the HTTP server (`8080`) — depending on the port in the route header.
+
 In gateway mode, route information tampering can be prevented through **OSEP-0011 Secure Access**. The server and gateway share an HMAC-SHA256 signing key ring, and the gateway verifies route tokens signed by the server. Since the key ring supports multiple keys and an active key designation, zero-downtime key rotation is possible. Signing keys are injected as environment variables through Kubernetes Secrets, designed so that key material is not exposed in configuration files or pod args.
 
+```shell {caption="[Shell 3] Request rejection responses of the Ingress Gateway"}
+$ curl -s -i http://127.0.0.1:18081/ -H "OpenSandbox-Ingress-To: 3a81e698-c425-4450-a552-84771f459fd5-8080" | sed -n '1p;$p'
+HTTP/1.1 401 Unauthorized
+OpenSandbox Ingress: signature: signature required for this sandbox
+
+$ curl -s -i http://127.0.0.1:18081/ -H "OpenSandbox-Ingress-To: 3a81e698-c425-4450-a552-84771f459fd5-8080" -H "OpenSandbox-Secure-Access: wrong" | sed -n '1p;$p'
+HTTP/1.1 401 Unauthorized
+OpenSandbox Ingress: signature: secure access header mismatch
+
+$ curl -s -i http://127.0.0.1:18081/ -H "OpenSandbox-Ingress-To: 00000000-dead-beef-0000-000000000000-8080" | sed -n '1p;$p'
+HTTP/1.1 404 Not Found
+OpenSandbox Ingress: sandbox not found: 00000000-dead-beef-0000-000000000000
+
+$ curl -s -i http://127.0.0.1:18081/ | sed -n '1p;$p'
+HTTP/1.1 400 Bad Request
+OpenSandbox Ingress: invalid ingress route: invalid host: 127.0.0.1:18081
+```
+
+[Shell 3] shows the cases where the gateway rejects requests. A request without a token, or with a mismatched token, for a secure-access-enabled sandbox is rejected with 401, and a request whose route points to a nonexistent sandbox is rejected with 404. A request without the route header attempts route extraction from the host name and fails with 400. Since rejection reasons are delivered only in the response body and rejected requests do not appear in the gateway's INFO-level logs, the `ingress requested` log in [Shell 2] shows only successfully relayed requests.
+
 Because the gateway is positioned as the single entry point for sandbox traffic, it also performs roles beyond ingress relay. In Fast Sandbox's idle-pause/wake-on-access (OSEP-0024), the gateway is both the activity source that records each sandbox's last activity time and the wake actor that parks requests headed to a paused sandbox until restoration completes.
+
+```shell {caption="[Shell 4] Sandbox Activity recorded by the Gateway"}
+$ kubectl -n addon-opensandbox exec deploy/opensandbox-redis -- redis-cli --scan
+opensandbox:activity:3a81e698-c425-4450-a552-84771f459fd5
+
+$ kubectl -n addon-opensandbox exec deploy/opensandbox-redis -- redis-cli GET opensandbox:activity:3a81e698-c425-4450-a552-84771f459fd5
+1796889178868
+
+$ kubectl -n addon-opensandbox exec deploy/opensandbox-redis -- redis-cli TTL opensandbox:activity:3a81e698-c425-4450-a552-84771f459fd5
+1717
+```
+
+[Shell 4] shows the activity recorded in Redis right after the access through the gateway. On every successful relay, the gateway records the last activity time in epoch milliseconds in the `opensandbox:activity:<sandboxId>` key and refreshes its TTL, and the server's idle-pause sweeper consults this key to decide which idle sandboxes to pause. The TTL counts down from the server setting `activity_ttl_seconds`, which is 1800 seconds.
 
 ### 1.5. Egress Boundary
 
@@ -128,6 +211,33 @@ Because the gateway is positioned as the single entry point for sandbox traffic,
 | `dns+nft` | DNS proxy + nftables | IP/CIDR-level blocking in addition to domain level |
 | `forward` | CONNECT relay | Forces all TCP connections of all sandboxes through a designated upstream proxy. The sidecar is injected into every sandbox regardless of `networkPolicy` |
 
+```shell {caption="[Shell 5] Domain allow/deny enforcement and the dynamic allow set"}
+$ kubectl -n opensandbox logs f1999826-766a-46bf-84b7-3bb60b4a4ceb-0 -c sandbox --tail=6
+000
+--- allowed pypi.org:
+200
+--- denied example.com:
+curl: (6) Could not resolve host: example.com
+000
+
+$ kubectl -n opensandbox logs f1999826-766a-46bf-84b7-3bb60b4a4ceb-0 -c egress | grep -E 'question=\\"example.com\\"|egress outbound' | tail -3
+{"level":"info","ts":"2026-12-10T07:37:42.879Z","logger":"opensandbox.egress","msg":"egress outbound","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb","opensandbox.event":"egress.outbound","target.host":"pypi.org","target.ips":["2a04:4e42::223","2a04:4e42:600::223","2a04:4e42:400::223","2a04:4e42:200::223"]}
+{"level":"warn","ts":"2026-12-10T07:37:43.000Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:37:43.000Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+
+$ kubectl -n opensandbox exec f1999826-766a-46bf-84b7-3bb60b4a4ceb-0 -c egress -- nft list set inet opensandbox dyn_allow_v4
+table inet opensandbox {
+	set dyn_allow_v4 {
+		type ipv4_addr
+		timeout 6m
+		elements = { 151.101.0.223 timeout 1m30s expires 1m6s990ms, 151.101.64.223 timeout 1m30s expires 1m6s990ms,
+			     151.101.128.223 timeout 1m30s expires 1m6s990ms, 151.101.192.223 timeout 1m30s expires 1m6s990ms }
+	}
+}
+```
+
+[Shell 5] shows the request results for an allowed and a denied domain, together with the egress sidecar's enforcement logs, in a sandbox created with a `networkPolicy` that sets `defaultAction` to `deny` and allows only `pypi.org`. Inside the sandbox, the request to `pypi.org` succeeds with 200, while `example.com` is blocked at the DNS resolution step so curl cannot find the address. In the sidecar logs, denied queries appear as `[dns] denied by policy` warn logs, and allowed queries appear as `egress outbound` events carrying the list of resolved IPs. Intermediate queries with cluster DNS search domains attached (`pypi.org.opensandbox.svc.cluster.local`, etc.) also fail to match the policy and leave deny logs, so deny logs appear mixed in even for allowed domains. The resolved IPs of allowed domains are added to the nftables `dyn_allow_v4` set with a TTL, turning domain-level allowance into IP-level nftables enforcement.
+
 What is notable about egress enforcement is the **bootstrap order designed with untrusted code as the premise**. On Kubernetes, the `egress-init` init container installs a default-deny nftables fence before the workload container starts, and once the egress sidecar completes initialization, it atomically replaces the fence with the actual policy. This blocks sandbox code from reaching outside using the time gap before sidecar initialization. This is a point that distinguishes it from service mesh sidecar injection, which presumes cooperative workloads.
 
 The detailed spec of per-sandbox `networkPolicy`, along with volumes and snapshots, is analyzed in the [OpenSandbox BatchSandbox](../opensandbox-batch-sandbox/) article.
@@ -139,6 +249,27 @@ The detailed spec of per-sandbox `networkPolicy`, along with volumes and snapsho
 ```
 
 [Text 3] shows the path layout the Node Agent uses when storing records into a file or object storage sink. The Node Agent is a DaemonSet that collects sandbox container logs on each node, along with opt-in eBPF-based syscall records and Fast Sandbox VM console output. Unlike general log aggregators such as Fluentd, which forward logs to a search backend keyed by pod, the Node Agent archives behavioral evidence of terminated sandboxes keyed by `sandboxId`. On a platform that runs untrusted code, it serves tracing questions such as "what did this sandbox print and which syscalls did it execute" after termination, for abuse investigations and compliance evidence.
+
+```shell {caption="[Shell 6] Checking the Node Agent's sandbox record storage"}
+$ kubectl -n addon-opensandbox exec opensandbox-alpha-kr-dev-opensandbox-node-agent-5j2wt -- \
+    find /var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5/4fbac278-c571-4d9e-a5c5-219028a0dc29
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5/4fbac278-c571-4d9e-a5c5-219028a0dc29/sandbox.log
+
+$ kubectl -n addon-opensandbox exec opensandbox-alpha-kr-dev-opensandbox-node-agent-5j2wt -- \
+    tail -8 /var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5/4fbac278-c571-4d9e-a5c5-219028a0dc29/sandbox.log
+2026-12-10T07:52:29.285636594Z stdout {"level":"info","ts":"2026-12-10T07:52:29.285Z","msg":"oom: watching for OOM kills (source=cgroup-v2, cgroup=/, interval=5s)"}
+2026-12-10T07:52:45.367819416Z stdout {"level":"info","ts":"2026-12-10T07:52:45.367Z","msg":"http: GET /ping"}
+2026-12-10T07:52:45.430189801Z stdout {"level":"info","ts":"2026-12-10T07:52:45.430Z","msg":"http: POST /command"}
+2026-12-10T07:52:45.430967097Z stdout {"level":"info","ts":"2026-12-10T07:52:45.430Z","msg":"command: received python3 -c \"print(21 * 2)\"","command_id":"0f298014353642e1a7e4bee8aa3ec1d6"}
+2026-12-10T07:52:45.431592277Z stdout {"level":"info","ts":"2026-12-10T07:52:45.431Z","msg":"sse: OnExecuteInit write type=init text=0f298014353642e1a7e4bee8aa3ec1d6","command_id":"0f298014353642e1a7e4bee8aa3ec1d6"}
+2026-12-10T07:52:45.443630619Z stdout {"level":"info","ts":"2026-12-10T07:52:45.443Z","msg":"sse: OnExecuteComplete write type=execution_complete elapsed_ms=12","command_id":"0f298014353642e1a7e4bee8aa3ec1d6"}
+2026-12-10T07:52:58.869340059Z stdout {"level":"info","ts":"2026-12-10T07:52:58.869Z","msg":"http: GET /ping"}
+2026-12-10T07:52:58.932112069Z stderr 10.210.74.112 - - [10/Dec/2026 07:52:58] "GET / HTTP/1.1" 200 -
+```
+
+[Shell 6] shows a measured result of checking the storage layout on the Node Agent pod of the node where the sandbox of [Shell 1] was created. Following the path layout of [Text 3], the logs of the `sandbox` container accumulate under the cluster name, namespace, `sandbox_id`, and `pod_uid`, and the records of the first generation are written as `sandbox.log` without a generation suffix. Each line carries the collection timestamp and the stdout/stderr stream marker. The file holds the command executed in [Shell 1] as execd's `command: received` log together with its `command_id`, followed by the access log of the HTTP request relayed by the gateway (`10.210.74.112`) in [Shell 2]. Since the Node Agent's own stdout leaves nothing beyond a startup banner, the result of collection is confirmed in this storage path rather than in logs.
 
 The top of the path is `sandbox_id` rather than the pod because a sandbox and a pod are not 1:1. Since pause/resume removes and recreates pods, one sandbox passes through multiple pods over its lifetime, and the records of each pod generation are distinguished by `pod_uid` and `generation` while gathered under the same `sandbox_id`. Pre-warmed pods in a pool have no owning sandbox at creation time, so they are excluded from collection until allocated and collected as that sandbox's records afterwards. Fast Sandbox VM console output is not a container log at all, so a pod-based collection scheme has no place for it.
 

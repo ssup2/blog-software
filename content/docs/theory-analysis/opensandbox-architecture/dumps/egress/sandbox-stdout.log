@@ -1,0 +1,23 @@
+starting OpenSandbox Execd daemon at /opt/opensandbox/execd.
+=====================================================
+ OpenSandbox Execd
+-----------------------------------------------------
+ Version     : dc4c26e
+ Git Commit  : dc4c26eaf06131c74c1067ec62e309d11f77040d
+ Build Time  : 2026-11-12T23:59:06Z
+ Go Version  : go1.25.9
+ Platform    : linux/amd64
+=====================================================
+{"level":"info","ts":"2026-12-10T07:36:02.459Z","msg":"jupyter: server host="}
+{"level":"info","ts":"2026-12-10T07:36:02.459Z","msg":"jupyter: server token=****"}
+{"level":"warn","ts":"2026-12-10T07:36:02.467Z","msg":"isolation probe: setpriv uid mode unavailable: bwrap setpriv smoke test failed: exit status 1 (stderr: bwrap: Can't mount proc on /newroot/proc: Operation not permitted)"}
+{"level":"warn","ts":"2026-12-10T07:36:02.467Z","msg":"isolation probe: userns uid mode unavailable: bwrap userns smoke test failed: exit status 1 (stderr: bwrap: Can't mount proc on /newroot/proc: Operation not permitted)"}
+{"level":"warn","ts":"2026-12-10T07:36:02.467Z","msg":"isolation probe: bwrap found (v0.11.2) but no uid mode is available (setpriv: bwrap setpriv smoke test failed: exit status 1 (stderr: bwrap: Can't mount proc on /newroot/proc: Operation not permitted); userns: bwrap userns smoke test failed: exit status 1 (stderr: bwrap: Can't mount proc on /newroot/proc: Operation not permitted))"}
+{"level":"info","ts":"2026-12-10T07:36:02.467Z","msg":"isolation: available=false isolator=bwrap version=0.11.2"}
+{"level":"info","ts":"2026-12-10T07:36:02.468Z","msg":"execd: listening on :44772 (IPv4)"}
+{"level":"info","ts":"2026-12-10T07:36:02.468Z","msg":"oom: watching for OOM kills (source=cgroup-v2, cgroup=/, interval=5s)"}
+--- allowed pypi.org:
+200
+--- denied example.com:
+curl: (6) Could not resolve host: example.com
+000

@@ -1,0 +1,58 @@
+=====================================================
+ OpenSandbox Supervisor
+-----------------------------------------------------
+ Version     : dc4c26e
+ Git Commit  : dc4c26eaf06131c74c1067ec62e309d11f77040d
+ Build Time  : 2026-11-12T23:59:01Z
+ Go Version  : go1.25.9
+ Platform    : linux/amd64
+=====================================================
+{"level":"info","ts":"2026-12-10T07:36:02.505Z","logger":"supervisor","msg":"supervising \"/opt/opensandbox-egress/egress\" (event-log=stderr)"}
+{"ts":"2026-12-10T07:36:04.018463899Z","name":"egress","event":"prestart","exit_code":0,"duration_ms":1513,"hook":"/opt/opensandbox-egress/cleanup.sh"}
+{"level":"info","ts":"2026-12-10T07:36:04.018Z","logger":"supervisor","msg":"supervisor: worker started (pid=45, gen=1, attempt=1)"}
+{"ts":"2026-12-10T07:36:04.01880057Z","name":"egress","event":"start","pid":45,"gen":1,"attempt":1}
+=====================================================
+ OpenSandbox Egress
+-----------------------------------------------------
+ Version     : dc4c26e
+ Git Commit  : dc4c26eaf06131c74c1067ec62e309d11f77040d
+ Build Time  : 2026-11-12T23:59:01Z
+ Go Version  : go1.25.9
+ Platform    : linux/amd64
+=====================================================
+{"level":"info","ts":"2026-12-10T07:36:04.021Z","logger":"opensandbox.egress","msg":"loaded egress policy from env OPENSANDBOX_EGRESS_RULES: {\"defaultAction\": \"deny\", \"egress\": [{\"action\": \"allow\", \"target\": \"pypi.org\"}]}","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.021Z","logger":"opensandbox.egress","msg":"egress policy loaded","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb","opensandbox.event":"egress.loaded","egress.default":"deny","rules":[{"action":"allow","target":"pypi.org"}]}
+{"level":"info","ts":"2026-12-10T07:36:04.021Z","logger":"opensandbox.egress","msg":"loaded 0 always-deny rule(s) from /var/egress/rules/deny.always","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.021Z","logger":"opensandbox.egress","msg":"loaded 0 always-allow rule(s) from /var/egress/rules/allow.always","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.021Z","logger":"opensandbox.egress","msg":"[dns] whitelisting proxy listen + 1 nameserver(s) for nft: [127.0.0.1 172.20.0.10]","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.021Z","logger":"opensandbox.egress","msg":"enforcement mode: dns+nft","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:04.022Z","logger":"opensandbox.egress","msg":"[dns] IPv6 loopback listener [::1]:15353 unavailable, IPv6 nameservers will not be proxied: listen udp6 [::1]:15353: bind: cannot assign requested address","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.022Z","logger":"opensandbox.egress","msg":"dns proxy started on 127.0.0.1:15353","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.022Z","logger":"opensandbox.egress","msg":"installing iptables DNS redirect: OUTPUT port 53 -> 15353 (mark 0x1 bypass)","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.287Z","logger":"opensandbox.egress","msg":"DNS redirect installed successfully","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.287Z","logger":"opensandbox.egress","msg":"iptables redirect configured (OUTPUT 53 -> 15353) with SO_MARK bypass for proxy upstream traffic","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.287Z","logger":"opensandbox.egress","msg":"applying nftables static policy (dns+nft mode) with 2 nameserver IP(s) merged into allow set","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.287Z","logger":"opensandbox.egress","msg":"nftables: applying static policy: default=deny, allow_v4=2, allow_v6=0, deny_v4=0, deny_v6=0, established_drops=0 catch_all=false","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.350Z","logger":"opensandbox.egress","msg":"nftables static policy applied (table inet opensandbox); DNS-resolved IPs will be added to dynamic allow sets","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.350Z","logger":"opensandbox.egress","msg":"policy API: max egress rules per policy (POST/PATCH) = 4096 (set OPENSANDBOX_EGRESS_MAX_RULES=0 to disable)","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:04.550Z","logger":"opensandbox.egress","msg":"policy server listening on :18080 (POST /policy)","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.461Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"pypi.org.opensandbox.svc.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.461Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"pypi.org.opensandbox.svc.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.461Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"pypi.org.svc.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.461Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"pypi.org.svc.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.461Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"pypi.org.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.461Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"pypi.org.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.461Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"pypi.org.ap-northeast-2.compute.internal\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.461Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"pypi.org.ap-northeast-2.compute.internal\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"info","ts":"2026-12-10T07:36:12.463Z","logger":"opensandbox.egress","msg":"egress outbound","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb","opensandbox.event":"egress.outbound","target.host":"pypi.org","target.ips":["151.101.64.223","151.101.128.223","151.101.0.223","151.101.192.223"]}
+{"level":"info","ts":"2026-12-10T07:36:12.463Z","logger":"opensandbox.egress","msg":"egress outbound","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb","opensandbox.event":"egress.outbound","target.host":"pypi.org","target.ips":["2a04:4e42:200::223","2a04:4e42:400::223","2a04:4e42::223","2a04:4e42:600::223"]}
+{"level":"warn","ts":"2026-12-10T07:36:12.579Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com.opensandbox.svc.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.579Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com.opensandbox.svc.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.580Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com.svc.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.580Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com.svc.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.580Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.580Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com.cluster.local\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.580Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com.ap-northeast-2.compute.internal\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.580Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com.ap-northeast-2.compute.internal\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.580Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:36:12.580Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}

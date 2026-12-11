@@ -1,0 +1,29 @@
+## sandbox stdout tail -6
+000
+--- allowed pypi.org:
+200
+--- denied example.com:
+curl: (6) Could not resolve host: example.com
+000
+## egress grep example.com deny + outbound
+{"level":"info","ts":"2026-12-10T07:37:42.879Z","logger":"opensandbox.egress","msg":"egress outbound","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb","opensandbox.event":"egress.outbound","target.host":"pypi.org","target.ips":["2a04:4e42::223","2a04:4e42:600::223","2a04:4e42:400::223","2a04:4e42:200::223"]}
+{"level":"warn","ts":"2026-12-10T07:37:43.000Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+{"level":"warn","ts":"2026-12-10T07:37:43.000Z","logger":"opensandbox.egress","msg":"[dns] denied by policy (remote=10.210.109.11 question=\"example.com\")","sandbox_id":"f1999826-766a-46bf-84b7-3bb60b4a4ceb"}
+## nft dyn_allow_v4
+table inet opensandbox {
+	set dyn_allow_v4 {
+		type ipv4_addr
+		timeout 6m
+		elements = { 151.101.0.223 timeout 1m30s expires 1m6s990ms, 151.101.64.223 timeout 1m30s expires 1m6s990ms,
+			     151.101.128.223 timeout 1m30s expires 1m6s990ms, 151.101.192.223 timeout 1m30s expires 1m6s990ms }
+	}
+}
+## nft chain egress (first lines)
+table inet opensandbox {
+	chain egress {
+		type filter hook output priority filter; policy drop;
+		meta mark 0x00000001 accept
+		oifname "lo" accept
+		icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept
+		ip daddr 127.0.0.1 udp dport 15353 accept
+		ip daddr 127.0.0.1 tcp dport 15353 accept

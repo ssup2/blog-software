@@ -1,0 +1,23 @@
+2026-12-10T01:39:00.132512867Z stdout starting OpenSandbox Execd daemon at /opt/opensandbox/execd.
+2026-12-10T01:39:00.138962721Z stdout =====================================================
+2026-12-10T01:39:00.138987071Z stdout  OpenSandbox Execd
+2026-12-10T01:39:00.138993331Z stdout -----------------------------------------------------
+2026-12-10T01:39:00.138997763Z stdout  Version     : dc4c26e
+2026-12-10T01:39:00.139002498Z stdout  Git Commit  : dc4c26eaf06131c74c1067ec62e309d11f77040d
+2026-12-10T01:39:00.139010086Z stdout  Build Time  : 2026-11-12T23:59:06Z
+2026-12-10T01:39:00.139015397Z stdout  Go Version  : go1.25.9
+2026-12-10T01:39:00.139022796Z stdout  Platform    : linux/amd64
+2026-12-10T01:39:00.139027573Z stdout =====================================================
+2026-12-10T01:39:00.139036805Z stdout {"level":"info","ts":"2026-12-10T01:39:00.138Z","msg":"jupyter: server host="}
+2026-12-10T01:39:00.1390406Z stdout {"level":"info","ts":"2026-12-10T01:39:00.138Z","msg":"jupyter: server token=****"}
+2026-12-10T01:39:00.141826438Z stdout {"level":"warn","ts":"2026-12-10T01:39:00.141Z","msg":"isolation probe: setpriv uid mode unavailable: bwrap setpriv smoke test failed: exit status 1 (stderr: bwrap: Creating new namespace failed: Operation not permitted)"}
+2026-12-10T01:39:00.141849452Z stdout {"level":"warn","ts":"2026-12-10T01:39:00.141Z","msg":"isolation probe: userns uid mode unavailable: bwrap userns smoke test failed: exit status 1 (stderr: bwrap: Can't mount proc on /newroot/proc: Operation not permitted)"}
+2026-12-10T01:39:00.141864999Z stdout {"level":"warn","ts":"2026-12-10T01:39:00.141Z","msg":"isolation probe: bwrap found (v0.11.2) but no uid mode is available (setpriv: bwrap setpriv smoke test failed: exit status 1 (stderr: bwrap: Creating new namespace failed: Operation not permitted); userns: bwrap userns smoke test failed: exit status 1 (stderr: bwrap: Can't mount proc on /newroot/proc: Operation not permitted))"}
+2026-12-10T01:39:00.141872519Z stdout {"level":"info","ts":"2026-12-10T01:39:00.141Z","msg":"isolation: available=false isolator=bwrap version=0.11.2"}
+2026-12-10T01:39:00.142309895Z stdout {"level":"info","ts":"2026-12-10T01:39:00.142Z","msg":"execd: listening on :44772 (IPv4)"}
+2026-12-10T01:39:00.142342521Z stdout {"level":"info","ts":"2026-12-10T01:39:00.142Z","msg":"oom: watching for OOM kills (source=cgroup-v2, cgroup=/, interval=5s)"}
+2026-12-10T01:50:31.069072019Z stderr 10.210.74.112 - - [10/Dec/2026 01:50:31] "GET / HTTP/1.1" 200 -
+2026-12-10T01:54:48.948247104Z stderr 10.210.74.112 - - [10/Dec/2026 01:54:48] "GET / HTTP/1.1" 200 -
+2026-12-10T02:05:29.604468816Z stderr 10.210.74.112 - - [10/Dec/2026 02:05:29] "GET / HTTP/1.1" 200 -
+2026-12-10T02:05:29.680080023Z stderr 10.210.74.112 - - [10/Dec/2026 02:05:29] "GET / HTTP/1.1" 200 -
+2026-12-10T02:07:07.459176671Z stderr 10.210.74.112 - - [10/Dec/2026 02:07:07] "GET / HTTP/1.1" 200 -

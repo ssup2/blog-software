@@ -1,0 +1,5 @@
+$ redis-cli --scan
+opensandbox:activity:91359a5f-a843-4dd0-8012-f8ed682d39f5
+$ redis-cli GET opensandbox:activity:91359a5f-a843-4dd0-8012-f8ed682d39f5 ; TTL opensandbox:activity:91359a5f-a843-4dd0-8012-f8ed682d39f5
+1796868427456
+1793

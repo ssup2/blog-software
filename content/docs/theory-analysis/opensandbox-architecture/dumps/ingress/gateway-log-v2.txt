@@ -1,0 +1,4 @@
+{"level":"info","ts":"2026-12-10T07:52:45.365Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/ping","client":"127.0.0.1","uri":"/ping","method":"GET"}
+{"level":"info","ts":"2026-12-10T07:52:45.429Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/command","client":"127.0.0.1","uri":"/command","method":"POST"}
+{"level":"info","ts":"2026-12-10T07:52:58.868Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:44772/ping","client":"127.0.0.1","uri":"/ping","method":"GET"}
+{"level":"info","ts":"2026-12-10T07:52:58.928Z","logger":"opensandbox.ingress","msg":"ingress requested","target":"//10.210.100.132:8080/","client":"127.0.0.1","uri":"/","method":"GET"}

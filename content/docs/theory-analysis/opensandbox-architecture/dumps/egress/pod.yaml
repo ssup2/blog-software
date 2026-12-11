@@ -1,0 +1,300 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    opensandbox.io/egress-auth-token: VHFZpSbkq1GbVp504x176VAsxro3mIGM
+  creationTimestamp: "2026-12-10T07:36:00Z"
+  generateName: f1999826-766a-46bf-84b7-3bb60b4a4ceb-
+  generation: 1
+  labels:
+    batch-sandbox.sandbox.opensandbox.io/name: f1999826-766a-46bf-84b7-3bb60b4a4ceb
+    batch-sandbox.sandbox.opensandbox.io/pod-index: "0"
+    opensandbox.io/id: f1999826-766a-46bf-84b7-3bb60b4a4ceb
+    opensandbox.io/tenant: opensandbox
+    purpose: blog-egress-test
+  name: f1999826-766a-46bf-84b7-3bb60b4a4ceb-0
+  namespace: opensandbox
+  ownerReferences:
+  - apiVersion: sandbox.opensandbox.io/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: BatchSandbox
+    name: f1999826-766a-46bf-84b7-3bb60b4a4ceb
+    uid: 1721a1dc-b05f-47ec-b5d4-bf336231cf1e
+  resourceVersion: "1288572333"
+  uid: 80951913-c750-49ca-85e6-527a4d5250f8
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - command:
+    - /opt/opensandbox/bootstrap.sh
+    - sh
+    - -c
+    - sleep 10; while true; do echo "--- allowed pypi.org:"; curl -sS -o /dev/null
+      -w "%{http_code}\n" -m 5 https://pypi.org/ 2>&1; echo "--- denied example.com:";
+      curl -sS -o /dev/null -w "%{http_code}\n" -m 5 https://example.com/ 2>&1; sleep
+      30; done
+    env:
+    - name: OPENSANDBOX_ID
+      value: f1999826-766a-46bf-84b7-3bb60b4a4ceb
+    - name: EXECD
+      value: /opt/opensandbox/execd
+    - name: CLUSTER_NAME
+      value: alpha-kr-dev
+    - name: LOG4J_FORMAT_MSG_NO_LOOKUPS
+      value: "true"
+    - name: DD_TRACE_HEADER_BAGGAGE
+      value: X-Request-Id:X-Request-Id
+    - name: DD_TRACE_PROPAGATION_STYLE
+      value: datadog
+    image: curlimages/curl:latest
+    imagePullPolicy: IfNotPresent
+    name: sandbox
+    resources:
+      limits:
+        cpu: 250m
+        ephemeral-storage: 10Gi
+        memory: 256Mi
+      requests:
+        cpu: 250m
+        ephemeral-storage: "0"
+        memory: 256Mi
+    securityContext:
+      capabilities:
+        drop:
+        - NET_ADMIN
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+    volumeMounts:
+    - mountPath: /opt/opensandbox
+      name: opensandbox-bin
+  - env:
+    - name: OPENSANDBOX_EGRESS_RULES
+      value: '{"defaultAction": "deny", "egress": [{"action": "allow", "target": "pypi.org"}]}'
+    - name: OPENSANDBOX_EGRESS_MODE
+      value: dns+nft
+    - name: OPENSANDBOX_EGRESS_SANDBOX_ID
+      value: f1999826-766a-46bf-84b7-3bb60b4a4ceb
+    - name: OPENSANDBOX_EGRESS_TOKEN
+      value: VHFZpSbkq1GbVp504x176VAsxro3mIGM
+    - name: CLUSTER_NAME
+      value: alpha-kr-dev
+    - name: LOG4J_FORMAT_MSG_NO_LOOKUPS
+      value: "true"
+    - name: DD_TRACE_HEADER_BAGGAGE
+      value: X-Request-Id:X-Request-Id
+    - name: DD_TRACE_PROPAGATION_STYLE
+      value: datadog
+    image: docker.io/opensandbox/egress:release-1.2.1
+    imagePullPolicy: IfNotPresent
+    name: egress
+    ports:
+    - containerPort: 18080
+      name: egress-api
+      protocol: TCP
+    readinessProbe:
+      failureThreshold: 30
+      httpGet:
+        httpHeaders:
+        - name: OPENSANDBOX-EGRESS-AUTH
+          value: VHFZpSbkq1GbVp504x176VAsxro3mIGM
+        path: /healthz
+        port: 18080
+        scheme: HTTP
+      periodSeconds: 1
+      successThreshold: 1
+      timeoutSeconds: 1
+    resources:
+      limits:
+        ephemeral-storage: 10Gi
+      requests:
+        ephemeral-storage: "0"
+    securityContext:
+      capabilities:
+        add:
+        - NET_ADMIN
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+    volumeMounts:
+    - mountPath: /opt/opensandbox
+      name: opensandbox-bin
+  dnsConfig:
+    options:
+    - name: ndots
+      value: "2"
+  dnsPolicy: ClusterFirst
+  enableServiceLinks: true
+  initContainers:
+  - args:
+    - set -e; if [ -e /proc/sys/net/ipv6/conf/all/disable_ipv6 ]; then echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6;
+      fi; cp ./execd /opt/opensandbox/execd && cp ./bootstrap.sh /opt/opensandbox/bootstrap.sh
+      && chmod +x /opt/opensandbox/execd && chmod +x /opt/opensandbox/bootstrap.sh
+      && (cp /usr/local/bin/bwrap /opt/opensandbox/bwrap && chmod +x /opt/opensandbox/bwrap
+      || true) && (test ! -e /usr/local/libexec/opensandbox-session-gate || (cp /usr/local/libexec/opensandbox-session-gate
+      /opt/opensandbox/opensandbox-session-gate && chmod 0555 /opt/opensandbox/opensandbox-session-gate))
+      && (test ! -e /usr/local/libexec/opensandbox-launcher || (cp /usr/local/libexec/opensandbox-launcher
+      /opt/opensandbox/opensandbox-launcher && chmod 0555 /opt/opensandbox/opensandbox-launcher))
+    command:
+    - /bin/sh
+    - -c
+    image: docker.io/opensandbox/execd:release-1.2.1
+    imagePullPolicy: IfNotPresent
+    name: execd-installer
+    resources: {}
+    securityContext:
+      privileged: true
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+    volumeMounts:
+    - mountPath: /opt/opensandbox
+      name: opensandbox-bin
+  nodeName: ip-10-210-99-164.ap-northeast-2.compute.internal
+  nodeSelector:
+    group: workers
+  preemptionPolicy: PreemptLowerPriority
+  priority: 0
+  restartPolicy: Never
+  schedulerName: default-scheduler
+  securityContext: {}
+  serviceAccount: default
+  serviceAccountName: default
+  terminationGracePeriodSeconds: 30
+  tolerations:
+  - operator: Exists
+  volumes:
+  - emptyDir: {}
+    name: opensandbox-bin
+status:
+  conditions:
+  - lastProbeTime: null
+    lastTransitionTime: "2026-12-10T07:36:01Z"
+    observedGeneration: 1
+    status: "True"
+    type: PodReadyToStartContainers
+  - lastProbeTime: null
+    lastTransitionTime: "2026-12-10T07:36:02Z"
+    observedGeneration: 1
+    status: "True"
+    type: Initialized
+  - lastProbeTime: null
+    lastTransitionTime: "2026-12-10T07:36:05Z"
+    observedGeneration: 1
+    status: "True"
+    type: Ready
+  - lastProbeTime: null
+    lastTransitionTime: "2026-12-10T07:36:05Z"
+    observedGeneration: 1
+    status: "True"
+    type: ContainersReady
+  - lastProbeTime: null
+    lastTransitionTime: "2026-12-10T07:36:00Z"
+    observedGeneration: 1
+    status: "True"
+    type: PodScheduled
+  containerStatuses:
+  - allocatedResources:
+      ephemeral-storage: "0"
+    containerID: containerd://86ef847beb8635da588ed3b417b93f0c28cd6de049ad167d575fd0b1dd5c4eb2
+    image: docker.io/opensandbox/egress:release-1.2.1
+    imageID: docker.io/opensandbox/egress@sha256:84b98d3b5989a87389c977f6433f8cd3c7998d03aa15aaae41ebcb15b7eb8000
+    lastState: {}
+    name: egress
+    ready: true
+    resources:
+      limits:
+        ephemeral-storage: 10Gi
+      requests:
+        ephemeral-storage: "0"
+    restartCount: 0
+    started: true
+    state:
+      running:
+        startedAt: "2026-12-10T07:36:02Z"
+    user:
+      linux:
+        gid: 0
+        supplementalGroups:
+        - 0
+        uid: 0
+    volumeMounts:
+    - mountPath: /opt/opensandbox
+      name: opensandbox-bin
+  - allocatedResources:
+      cpu: 250m
+      ephemeral-storage: "0"
+      memory: 256Mi
+    containerID: containerd://0d055a5f47f390ab139f86c1cc9875c1676c373279d59d00a8701fdb09589525
+    image: docker.io/curlimages/curl:latest
+    imageID: docker.io/curlimages/curl@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    lastState: {}
+    name: sandbox
+    ready: true
+    resources:
+      limits:
+        cpu: 250m
+        ephemeral-storage: 10Gi
+        memory: 256Mi
+      requests:
+        cpu: 250m
+        ephemeral-storage: "0"
+        memory: 256Mi
+    restartCount: 0
+    started: true
+    state:
+      running:
+        startedAt: "2026-12-10T07:36:02Z"
+    user:
+      linux:
+        gid: 101
+        supplementalGroups:
+        - 101
+        uid: 100
+    volumeMounts:
+    - mountPath: /opt/opensandbox
+      name: opensandbox-bin
+  hostIP: 10.210.99.164
+  hostIPs:
+  - ip: 10.210.99.164
+  initContainerStatuses:
+  - containerID: containerd://a7ef2a5b948f6b44bd07459931b3b959965c39d598da79486c2a8687c25a8cac
+    image: docker.io/opensandbox/execd:release-1.2.1
+    imageID: docker.io/opensandbox/execd@sha256:6b12d17844ac7167271488302c71934e47f76abb9ddab19ec8529bd1c1c56b23
+    lastState: {}
+    name: execd-installer
+    ready: true
+    resources: {}
+    restartCount: 0
+    started: false
+    state:
+      terminated:
+        containerID: containerd://a7ef2a5b948f6b44bd07459931b3b959965c39d598da79486c2a8687c25a8cac
+        exitCode: 0
+        finishedAt: "2026-12-10T07:36:01Z"
+        reason: Completed
+        startedAt: "2026-12-10T07:36:01Z"
+    user:
+      linux:
+        gid: 0
+        supplementalGroups:
+        - 0
+        - 1
+        - 2
+        - 3
+        - 4
+        - 6
+        - 10
+        - 11
+        - 20
+        - 26
+        - 27
+        uid: 0
+    volumeMounts:
+    - mountPath: /opt/opensandbox
+      name: opensandbox-bin
+  observedGeneration: 1
+  phase: Running
+  podIP: 10.210.109.11
+  podIPs:
+  - ip: 10.210.109.11
+  qosClass: Burstable
+  startTime: "2026-12-10T07:36:00Z"

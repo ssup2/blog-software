@@ -1,0 +1,12 @@
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5/4fbac278-c571-4d9e-a5c5-219028a0dc29
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/3a81e698-c425-4450-a552-84771f459fd5/4fbac278-c571-4d9e-a5c5-219028a0dc29/sandbox.log
+---
+2026-12-10T07:52:29.285636594Z stdout {"level":"info","ts":"2026-12-10T07:52:29.285Z","msg":"oom: watching for OOM kills (source=cgroup-v2, cgroup=/, interval=5s)"}
+2026-12-10T07:52:45.367819416Z stdout {"level":"info","ts":"2026-12-10T07:52:45.367Z","msg":"http: GET /ping"}
+2026-12-10T07:52:45.430189801Z stdout {"level":"info","ts":"2026-12-10T07:52:45.430Z","msg":"http: POST /command"}
+2026-12-10T07:52:45.430967097Z stdout {"level":"info","ts":"2026-12-10T07:52:45.430Z","msg":"command: received python3 -c \"print(21 * 2)\"","command_id":"0f298014353642e1a7e4bee8aa3ec1d6"}
+2026-12-10T07:52:45.431592277Z stdout {"level":"info","ts":"2026-12-10T07:52:45.431Z","msg":"sse: OnExecuteInit write type=init text=0f298014353642e1a7e4bee8aa3ec1d6","command_id":"0f298014353642e1a7e4bee8aa3ec1d6"}
+2026-12-10T07:52:45.443630619Z stdout {"level":"info","ts":"2026-12-10T07:52:45.443Z","msg":"sse: OnExecuteComplete write type=execution_complete elapsed_ms=12","command_id":"0f298014353642e1a7e4bee8aa3ec1d6"}
+2026-12-10T07:52:58.869340059Z stdout {"level":"info","ts":"2026-12-10T07:52:58.869Z","msg":"http: GET /ping"}
+2026-12-10T07:52:58.932112069Z stderr 10.210.74.112 - - [10/Dec/2026 07:52:58] "GET / HTTP/1.1" 200 -

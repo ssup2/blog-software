@@ -1,0 +1,8 @@
+# endpoint issuance
+{
+    "endpoint": "sandbox-gateway.alpha-dev.kr.krmt.io",
+    "headers": {
+        "OpenSandbox-Ingress-To": "91359a5f-a843-4dd0-8012-f8ed682d39f5-8080",
+        "OpenSandbox-Secure-Access": "EBDFslqzCL5zlEWfBXp8MyLxqzoIoX8N"
+    }
+}

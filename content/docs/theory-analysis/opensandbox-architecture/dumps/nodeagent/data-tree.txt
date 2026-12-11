@@ -1,0 +1,6 @@
+/var/lib/opensandbox/nodeagent-data
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/91359a5f-a843-4dd0-8012-f8ed682d39f5
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/91359a5f-a843-4dd0-8012-f8ed682d39f5/05f0e1d6-2143-4ef5-bed1-763ddd396937
+/var/lib/opensandbox/nodeagent-data/alpha-kr-dev/opensandbox/91359a5f-a843-4dd0-8012-f8ed682d39f5/05f0e1d6-2143-4ef5-bed1-763ddd396937/sandbox.log

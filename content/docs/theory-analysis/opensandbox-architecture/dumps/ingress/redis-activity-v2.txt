@@ -1,0 +1,6 @@
+$ redis-cli --scan (filtered)
+opensandbox:activity:3a81e698-c425-4450-a552-84771f459fd5
+$ GET
+1796889178868
+$ TTL
+1717
