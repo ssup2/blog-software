@@ -6,6 +6,10 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-12 가로채기 대상 CUDA 함수 개조식 추가** (사용자 질문 "전부 나열하면 너무 많나" → 카테고리안 적용, KR/EN 동시, 미커밋):
+  HAMi-core main 실측 — CUDA Driver API 가로채기 278개(src/cuda/*.c CUresult 함수), NVML 244개. 전수 나열 대신 [Figure 3]
+  가로채기 문단 끝에 "수백 개" 언급 + 제한 개입 3부류 개조식(Memory 할당·해제 / Memory 조회 — NVML nvmlDeviceGetMemoryInfo
+  포함으로 nvidia-smi 치환의 실체 명시(src/nvml/hook.c get_current_device_memory_limit) / Kernel 실행).
 - **2026-12-12 Time-slicing 문단 제거** (사용자 제안, KR/EN 동시, 미커밋): 1.4.2의 "HAMi-core가 GPU의 시간을 직접 분할하는 것은
   아니다 ..." 문단 삭제 — Time-slicing 공유는 개요 bullet과 1.4 도입이 이미 서술. 고유 정보였던 MPS 미구현만
   1.4.2 마지막 문단(vgpu-monitor Metric) 끝에 "한편 ..." 한 문장으로 유지. "직접 분할 아님/Memory 동시 상주" 뉘앙스는

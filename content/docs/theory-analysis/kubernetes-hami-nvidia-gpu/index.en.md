@@ -251,9 +251,13 @@ However, HAMi-core is not injected into Containers that are allocated whole GPUs
 
 {{< figure caption="[Figure 3] HAMi-core Isolation" src="images/hami-core-isolation.png" width="900px" >}}
 
-The vGPU's Memory Size Limit and SM Utilization Limit are enforced by HAMi-core (`libvgpu.so`) inside the Container. [Figure 3] shows how HAMi-core enforces the limits. `libvgpu.so` is a Library that defines functions with the same names as the CUDA Driver API, and since the dynamic linker binds a call to the function of the Library loaded first when a function with the same name exists in multiple Libraries, the functions of `libvgpu.so`, which is loaded before the CUDA Library, receive the App's CUDA Driver API calls instead. `libvgpu.so` checks whether a received call satisfies the limit conditions and then passes it to the function of the actual CUDA Library, so it can intervene in every call without modifying the App or the CUDA Library.
+The vGPU's Memory Size Limit and SM Utilization Limit are enforced by HAMi-core (`libvgpu.so`) inside the Container. [Figure 3] shows how HAMi-core enforces the limits. `libvgpu.so` is a Library that defines functions with the same names as the CUDA Driver API, and since the dynamic linker binds a call to the function of the Library loaded first when a function with the same name exists in multiple Libraries, the functions of `libvgpu.so`, which is loaded before the CUDA Library, receive the App's CUDA Driver API calls instead. `libvgpu.so` checks whether a received call satisfies the limit conditions and then passes it to the function of the actual CUDA Library, so it can intervene in every call without modifying the App or the CUDA Library. There are many intercepted functions across the CUDA Driver API and the NVML API, but the points where the limits actually intervene fall into the following three kinds.
 
-The Memory Size Limit is enforced by intercepting Memory allocation APIs. `libvgpu.so` tracks the Container's GPU Memory usage whenever a Memory allocation function such as `cuMemAlloc()` is called, and returns CUDA's OOM (Out of Memory) Error when the usage exceeds the limit set in the `CUDA_DEVICE_MEMORY_LIMIT` environment variable. Also, Memory query functions such as `cuMemGetInfo()` are intercepted to return the vGPU's Memory size instead of the physical GPU's Memory size, so the App and the `nvidia-smi` command recognize the vGPU's Memory size as the total Memory size.
+* **Memory allocation and free** : CUDA Memory allocation functions such as `cuMemAlloc()`, `cuMemAllocAsync()`, and `cuArrayCreate()`, and the corresponding Memory free functions such as `cuMemFree()`, `cuMemFreeAsync()`, and `cuArrayDestroy()`. They add and subtract the Container's usage and reject allocations beyond the limit.
+* **Memory query** : The CUDA function `cuMemGetInfo()` and the NVML function `nvmlDeviceGetMemoryInfo()`. They return the vGPU's Memory size instead of the physical GPU's, making not only CUDA Apps but also `nvidia-smi`, which uses NVML, recognize the vGPU size as the total Memory.
+* **Kernel launch** : CUDA Kernel launch functions such as `cuLaunchKernel()`. When Tokens are insufficient, they delay the launch to limit SM utilization.
+
+The Memory Size Limit is enforced by intercepting Memory allocation APIs. `libvgpu.so` tracks the Container's GPU Memory usage whenever a Memory allocation function such as `cuMemAlloc()` is called, and returns CUDA's OOM (Out of Memory) Error when the usage exceeds the limit set in the `CUDA_DEVICE_MEMORY_LIMIT` environment variable.
 
 ```shell {caption="[Shell 2] Checking the vGPU Memory limit"}
 # Total memory seen inside the container (replaced with the vGPU size)
@@ -337,13 +341,14 @@ In the same cycle, `vgpu-monitor` also decides whether the SM Utilization Limit 
 
 Priority works only for Containers whose SM Utilization Limit is between `1` and `99`. Since HAMi-core skips priority handling at kernel launch for Containers that do not specify `nvidia.com/gpucores` or specify it as `100`, such Containers do not pause kernel launches of other Containers and are not paused themselves.
 
-```yaml {caption="[File 5] hami-core-priority-high.yaml", linenos=table}
+```yaml {caption="[File 5] hami-core-priority-high.yaml, hami-core-priority-low.yaml", linenos=table}
+# hami-core-priority-high.yaml
 apiVersion: v1
 kind: Pod
 metadata:
   name: hami-core-priority-high
   annotations:
-    hami.io/gpu-scheduler-policy: "binpack"
+    hami.io/gpu-scheduler-policy: "binpack"  # gather the two pods onto the same GPU
 spec:
   containers:
   - name: cuda
@@ -354,7 +359,27 @@ spec:
         nvidia.com/gpu: 1
         nvidia.com/gpumem: 2000
         nvidia.com/gpucores: 50
-        nvidia.com/priority: 0
+        nvidia.com/priority: 0   # high priority
+  restartPolicy: Never
+---
+# hami-core-priority-low.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hami-core-priority-low
+  annotations:
+    hami.io/gpu-scheduler-policy: "binpack"  # gather the two pods onto the same GPU
+spec:
+  containers:
+  - name: cuda
+    image: vllm/vllm-openai:latest
+    command: ["sleep", "infinity"]
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+        nvidia.com/gpumem: 2000
+        nvidia.com/gpucores: 50
+        nvidia.com/priority: 1   # low priority
   restartPolicy: Never
 ```
 
@@ -413,11 +438,13 @@ low  05:00:45 683 matmul/s
 low  05:00:50 681 matmul/s
 ```
 
-[File 5] is a Pod requesting 50% SM utilization with priority `0`, and the `hami-core-priority-low` Pod differs only in its name and `nvidia.com/priority: 1`. Since the Test Node has four GPUs and the default `spread` policy would distribute the two Pods across different GPUs, the `binpack` policy gathers them onto the same GPU. Creating the two Pods at the same time can place them on different GPUs due to a Scheduling race, so the higher-priority Pod was created after the lower-priority Pod became Running. [File 5] is a Script that repeats 2048 × 2048 matrix multiplications and prints the executions per second every 5 seconds.
+[File 5] is the two Pods with priorities `0` and `1` that will share the same GPU, each requesting 50% SM utilization. Since the Test Node has four GPUs and the default `spread` policy would distribute the two Pods across different GPUs, the `binpack` policy gathers them onto the same GPU. Creating the two Pods at the same time can place them on different GPUs due to a Scheduling race, so the higher-priority Pod was created after the lower-priority Pod became Running. [File 5] is a Script that repeats 2048 × 2048 matrix multiplications and prints the executions per second every 5 seconds.
 
 [Shell 4] first confirms that the `hami.io/vgpu-devices-allocated` Annotations of the two Pods carry the same GPU UUID and share one GPU, and then shows the result of the higher-priority Pod running the Script for 30 seconds while the lower-priority Pod is running it, with the outputs of the two commands sorted by time. The `CUDA_TASK_PRIORITY` environment variable carries the priority of each Pod.
 
-While the lower-priority Pod uses the GPU alone, it executes about 690 per second even though its SM Utilization Limit is 50%, because the limit is released under the `default` policy as no other Container uses the same GPU. Once the higher-priority Pod starts running, the lower-priority Pod is Blocked with no output for about 40 seconds, and during this time the higher-priority Pod executes about 687 per second without the limit because no other Container has the same priority. The `2 matmul/s` at 05:00:30 is the average over the interval including the Blocking period, and after the higher-priority Pod finishes, the Blocking is released at the next `vgpu-monitor` cycle and the lower-priority Pod returns to about 685 per second.
+While the lower-priority Pod uses the GPU alone, it executes about 690 per second even though its SM Utilization Limit is 50%. The two Pods in [File 5] do not set `GPU_CORE_UTILIZATION_POLICY` and therefore run under the default `default` policy, and under this policy the SM Utilization Limit is released while `vgpu-monitor` judges, in its 5-second aggregation, that no other Container is launching kernels on the same GPU.
+
+Once the higher-priority Pod starts running, the lower-priority Pod is Blocked with no output for about 40 seconds, and during this time the higher-priority Pod also executes about 687 per second without the limit because no other Container has the same priority. The `2 matmul/s` at 05:00:30 is the average over the interval including the Blocking period, and after the higher-priority Pod finishes, the Blocking is released at the next `vgpu-monitor` cycle and the lower-priority Pod returns to about 685 per second.
 
 ### 1.5. MIG Mode
 

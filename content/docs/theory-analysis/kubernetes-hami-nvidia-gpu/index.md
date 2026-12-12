@@ -251,9 +251,13 @@ HAMi-core Mode에서는 같은 물리 GPU의 vGPU 두 개를 하나의 Container
 
 {{< figure caption="[Figure 3] HAMi-core Isolation" src="images/hami-core-isolation.png" width="900px" >}}
 
-vGPU의 Memory 크기 제한과 SM 사용률 제한은 Container 내부의 HAMi-core (`libvgpu.so`)가 수행한다. [Figure 3]은 HAMi-core의 제한 동작을 나타내고 있다. `libvgpu.so`는 CUDA Driver API와 같은 이름의 함수들을 정의한 Library이며, Dynamic Linker는 같은 이름의 함수가 여러 Library에 존재하면 먼저 Load된 Library의 함수에 호출을 연결하기 때문에, CUDA Library보다 먼저 Load되는 `libvgpu.so`의 함수가 App의 CUDA Driver API 호출을 대신 받는다. `libvgpu.so`는 전달받은 호출이 제한 조건을 만족하는지 검사한 후 실제 CUDA Library의 함수로 전달하기 때문에, App과 CUDA Library를 수정하지 않고 모든 호출에 개입할 수 있다.
+vGPU의 Memory 크기 제한과 SM 사용률 제한은 Container 내부의 HAMi-core (`libvgpu.so`)가 수행한다. [Figure 3]은 HAMi-core의 제한 동작을 나타내고 있다. `libvgpu.so`는 CUDA Driver API와 같은 이름의 함수들을 정의한 Library이며, Dynamic Linker는 같은 이름의 함수가 여러 Library에 존재하면 먼저 Load된 Library의 함수에 호출을 연결하기 때문에, CUDA Library보다 먼저 Load되는 `libvgpu.so`의 함수가 App의 CUDA Driver API 호출을 대신 받는다. `libvgpu.so`는 전달받은 호출이 제한 조건을 만족하는지 검사한 후 실제 CUDA Library의 함수로 전달하기 때문에, App과 CUDA Library를 수정하지 않고 모든 호출에 개입할 수 있다. 가로채는 함수는 CUDA Driver API와 NVML API에 걸쳐 많지만, 제한이 실제로 개입하는 지점은 다음의 세 부류다.
 
-Memory 크기 제한은 Memory 할당 API를 가로채서 수행된다. `libvgpu.so`는 `cuMemAlloc()` 같은 Memory 할당 함수가 호출될 때마다 Container의 GPU Memory 사용량을 추적하며, 사용량이 `CUDA_DEVICE_MEMORY_LIMIT` 환경 변수에 설정된 제한을 초과하면 CUDA의 OOM (Out of Memory) Error를 반환한다. 또한 `cuMemGetInfo()` 같은 Memory 조회 함수는 물리 GPU의 Memory 크기 대신 vGPU의 Memory 크기를 반환하도록 가로채지기 때문에, App과 `nvidia-smi` 명령어는 vGPU의 Memory 크기를 전체 Memory 크기로 인식한다.
+* **Memory 할당, 해제** : `cuMemAlloc()`, `cuMemAllocAsync()`, `cuArrayCreate()` 같은 CUDA의 Memory 할당 함수와, 이에 대응하는 `cuMemFree()`, `cuMemFreeAsync()`, `cuArrayDestroy()` 같은 Memory 해제 함수이다. Container의 사용량을 가산, 감산하며 한도를 넘는 할당을 거부한다.
+* **Memory 조회** : CUDA 함수인 `cuMemGetInfo()`와 NVML 함수인 `nvmlDeviceGetMemoryInfo()`이다. 물리 GPU 대신 vGPU의 Memory 크기를 반환하여, CUDA App뿐만 아니라 NVML을 이용하는 `nvidia-smi`도 vGPU 크기를 전체 Memory로 인식하게 만든다.
+* **Kernel 실행** : `cuLaunchKernel()` 같은 CUDA의 Kernel 실행 함수이다. Token이 부족하면 실행을 지연시켜 SM 사용률을 제한한다.
+
+Memory 크기 제한은 Memory 할당 API를 가로채서 수행된다. `libvgpu.so`는 `cuMemAlloc()` 같은 Memory 할당 함수가 호출될 때마다 Container의 GPU Memory 사용량을 추적하며, 사용량이 `CUDA_DEVICE_MEMORY_LIMIT` 환경 변수에 설정된 제한을 초과하면 CUDA의 OOM (Out of Memory) Error를 반환한다.
 
 ```shell {caption="[Shell 2] vGPU Memory 제한 확인"}
 # Total memory seen inside the container (replaced with the vGPU size)
@@ -337,13 +341,14 @@ HAMi-core Mode에서는 같은 GPU를 공유하는 Container 사이에 **우선�
 
 우선순위는 SM 사용률 제한이 `1`부터 `99` 사이인 Container에만 동작한다. HAMi-core는 `nvidia.com/gpucores`를 지정하지 않았거나 `100`으로 지정한 Container에서는 Kernel 실행 시 우선순위 처리를 건너뛰기 때문에, 이러한 Container는 다른 Container의 Kernel 실행을 멈추지 않으며 자신도 멈춰지지 않는다.
 
-```yaml {caption="[File 5] hami-core-priority-high.yaml", linenos=table}
+```yaml {caption="[File 5] hami-core-priority-high.yaml, hami-core-priority-low.yaml", linenos=table}
+# hami-core-priority-high.yaml
 apiVersion: v1
 kind: Pod
 metadata:
   name: hami-core-priority-high
   annotations:
-    hami.io/gpu-scheduler-policy: "binpack"
+    hami.io/gpu-scheduler-policy: "binpack"  # gather the two pods onto the same GPU
 spec:
   containers:
   - name: cuda
@@ -354,7 +359,27 @@ spec:
         nvidia.com/gpu: 1
         nvidia.com/gpumem: 2000
         nvidia.com/gpucores: 50
-        nvidia.com/priority: 0
+        nvidia.com/priority: 0   # high priority
+  restartPolicy: Never
+---
+# hami-core-priority-low.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hami-core-priority-low
+  annotations:
+    hami.io/gpu-scheduler-policy: "binpack"  # gather the two pods onto the same GPU
+spec:
+  containers:
+  - name: cuda
+    image: vllm/vllm-openai:latest
+    command: ["sleep", "infinity"]
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+        nvidia.com/gpumem: 2000
+        nvidia.com/gpucores: 50
+        nvidia.com/priority: 1   # low priority
   restartPolicy: Never
 ```
 
@@ -413,11 +438,13 @@ low  05:00:45 683 matmul/s
 low  05:00:50 681 matmul/s
 ```
 
-[File 5]는 우선순위 `0`으로 50%의 SM 사용률을 요청하는 Pod이며, `hami-core-priority-low` Pod는 이름과 `nvidia.com/priority: 1`만 다르다. Test Node는 GPU 4장을 가지고 있어 기본 정책인 `spread`로는 두 Pod가 서로 다른 GPU에 분산되기 때문에, `binpack` 정책으로 같은 GPU에 모았다. 두 Pod를 동시에 생성하면 Scheduling 경합으로 서로 다른 GPU에 배치될 수 있어 낮은 우선순위의 Pod가 Running이 된 후에 높은 우선순위의 Pod를 생성하였다. [File 6]은 2048 × 2048 행렬 곱셈을 반복하면서 5초마다 초당 실행 횟수를 출력하는 Script이다.
+[File 5]는 같은 GPU를 공유할 우선순위 `0`과 `1`의 Pod 두 개이며, 각각 50%의 SM 사용률을 요청한다. Test Node는 GPU 4장을 가지고 있어 기본 정책인 `spread`로는 두 Pod가 서로 다른 GPU에 분산되기 때문에, `binpack` 정책으로 같은 GPU에 모았다. 두 Pod를 동시에 생성하면 Scheduling 경합으로 서로 다른 GPU에 배치될 수 있어 낮은 우선순위의 Pod가 Running이 된 후에 높은 우선순위의 Pod를 생성하였다. [File 6]은 2048 × 2048 행렬 곱셈을 반복하면서 5초마다 초당 실행 횟수를 출력하는 Script이다.
 
 [Shell 4]는 두 Pod의 `hami.io/vgpu-devices-allocated` Annotation이 같은 GPU UUID를 담아 한 GPU를 공유하는 것을 확인한 후, 낮은 우선순위의 Pod가 Script를 실행하는 도중에 높은 우선순위의 Pod가 30초 동안 Script를 실행한 결과이며, 두 명령어의 출력은 시각 순서로 정렬하였다. `CUDA_TASK_PRIORITY` 환경 변수에는 각 Pod의 우선순위가 주입되어 있다.
 
-낮은 우선순위의 Pod는 혼자 GPU를 이용하는 동안 SM 사용률 제한이 50%임에도 초당 약 690회를 실행하는데, 같은 GPU를 이용하는 다른 Container가 없어 `default` 정책에 따라서 제한이 해제되었기 때문이다. 높은 우선순위의 Pod가 실행을 시작하면 낮은 우선순위의 Pod는 Blocking되어 약 40초 동안 출력이 없으며, 이 동안 높은 우선순위의 Pod는 같은 우선순위의 다른 Container가 없기 때문에 제한 없이 초당 약 687회를 실행한다. 05:00:30의 `2 matmul/s`는 Blocking 전후를 포함한 구간의 평균값이며, 높은 우선순위의 Pod가 종료된 후 `vgpu-monitor`의 다음 주기에 Blocking이 해제되어 낮은 우선순위의 Pod는 다시 초당 약 685회를 실행한다.
+낮은 우선순위의 Pod는 혼자 GPU를 이용하는 동안 SM 사용률 제한이 50%임에도 초당 약 690회를 실행한다. [File 5]의 두 Pod는 `GPU_CORE_UTILIZATION_POLICY`를 설정하지 않아 기본값인 `default` 정책으로 동작하는데, `default` 정책에서는 `vgpu-monitor`가 5초 주기의 집계에서 같은 GPU에 Kernel을 실행 중인 다른 Container가 없다고 판단하는 동안 SM 사용률 제한을 해제하기 때문이다.
+
+높은 우선순위의 Pod가 실행을 시작하면 낮은 우선순위의 Pod는 Blocking되어 약 40초 동안 출력이 없으며, 이 동안 높은 우선순위의 Pod는 같은 우선순위의 다른 Container가 없기 때문에 역시 제한 없이 초당 약 687회를 실행한다. 05:00:30의 `2 matmul/s`는 Blocking 전후를 포함한 구간의 평균값이며, 높은 우선순위의 Pod가 종료된 후 `vgpu-monitor`의 다음 주기에 Blocking이 해제되어 낮은 우선순위의 Pod는 다시 초당 약 685회를 실행한다.
 
 ### 1.5. MIG Mode
 
