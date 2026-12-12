@@ -44,9 +44,9 @@ spec:
     command: ["sleep", "infinity"]
     resources:
       limits:
-        nvidia.com/gpu: 2
-        nvidia.com/gpumem: 3000
-        nvidia.com/gpucores: 30
+        nvidia.com/gpu: 2        # number of vGPUs to allocate
+        nvidia.com/gpumem: 3000  # memory size per vGPU (MiB)
+        nvidia.com/gpucores: 30  # SM utilization per vGPU (%)
 ```
 
 [File 1]은 3000MiB의 Memory와 30%의 SM 사용률을 갖는 vGPU 두 개를 요청하는 Pod의 예제를 나타내고 있다. `nvidia.com/gpu`를 2 이상으로 지정하면 하나의 Container가 다수의 vGPU를 할당받으며, `nvidia.com/gpumem`과 `nvidia.com/gpucores`는 Container 전체가 아니라 vGPU 하나에 적용되는 제한이기 때문에 각 vGPU가 3000MiB의 Memory와 30%의 SM 사용률을 갖는다.
@@ -86,9 +86,9 @@ HAMi Device Plugin은 물리 GPU마다 `deviceSplitCount`개의 Device ID를 생
 apiVersion: v1
 kind: Node
 metadata:
-  name: gpu
+  name: ip-10-210-73-17.ap-northeast-2.compute.internal
   annotations:
-    hami.io/node-nvidia-register: '[{"id":"GPU-034026c4-...","count":10,"devmem":16311,"devcore":100,"type":"NVIDIA GeForce RTX 5060 Ti","mode":"hami-core","health":true}]'
+    hami.io/node-nvidia-register: '[{"id":"GPU-52223a4f-...","index":1,"count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true},{"id":"GPU-d56f5ef1-...","index":2,"count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true},{"id":"GPU-38aef058-...","index":3,"count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true},{"id":"GPU-255b015d-...","count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true}]'
 ```
 
 {{< table caption="[Table 4] NVIDIA GPU의 Node Register Annotation 값" >}}
@@ -105,7 +105,7 @@ metadata:
 | `health` | GPU Health Check 결과 |
 {{< /table >}}
 
-[File 2]는 HAMi Device Plugin이 GPU Node에 주기적으로 기록하는 `hami.io/node-nvidia-register` Annotation을 나타내고 있으며, 각 GPU 항목에는 [Table 4]와 같이 [Table 2]의 설정이 반영된 값이 기록된다. [File 2]의 첫 번째 GPU처럼 `index`와 `numa`가 `0`인 경우에는 JSON에서 생략된다. `devmem`은 Driver가 보고하는 물리 Memory 크기이기 때문에 GPU의 표기 용량보다 조금 작은 값이 기록된다.
+[File 2]는 HAMi Device Plugin이 GPU Node에 주기적으로 기록하는 `hami.io/node-nvidia-register` Annotation을 나타내고 있으며, 각 GPU 항목에는 [Table 4]와 같이 [Table 2]의 설정이 반영된 값이 기록된다. 마지막 GPU처럼 `index`와 `numa`가 `0`인 경우에는 JSON에서 생략된다. `devmem`은 Driver가 보고하는 물리 Memory 크기이기 때문에, 24GB L4에서 표기 용량보다 조금 작은 `23034` MiB가 기록된다.
 
 ### 1.2. Library 전달
 
@@ -138,8 +138,8 @@ kind: Pod
 metadata:
   name: vgpu-pod
   annotations:
-    nvidia.com/use-gputype: "A100"
-    hami.io/gpu-scheduler-policy: "binpack"
+    nvidia.com/use-gputype: "A100"           # allow allocation only on A100 GPUs
+    hami.io/gpu-scheduler-policy: "binpack"  # pack vGPUs onto GPUs already in use
 spec:
   containers:
   - name: cuda
@@ -147,11 +147,11 @@ spec:
     command: ["sleep", "infinity"]
     resources:
       limits:
-        nvidia.com/gpu: 1
+        nvidia.com/gpu: 2
         nvidia.com/gpumem: 3000
 ```
 
-[File 3]은 두 Annotation을 함께 지정하여 A100 GPU에서 `binpack` 정책으로 vGPU를 할당받는 Pod의 예제를 나타내고 있다. GPU Scheduling에 이용되는 Annotation의 역할은 다음과 같다.
+[File 3]은 두 Annotation을 함께 지정하여 A100 Type의 GPU에서 `binpack` 정책으로 vGPU 두 개를 할당받는 Pod의 예제를 나타내고 있다. GPU Scheduling에 이용되는 Annotation의 역할은 다음과 같다.
 
 * `nvidia.com/use-gputype` : Pod에 지정하며, 할당을 허용할 GPU Type 목록이다. 예를 들어 `A100,V100`을 지정하면 두 Type의 GPU에만 vGPU가 배치된다.
 * `nvidia.com/nouse-gputype` : Pod에 지정하며, 할당에서 제외할 GPU Type 목록이다.
@@ -167,17 +167,15 @@ spec:
 
 ### 1.4. HAMi-core Mode
 
-HAMi-core Mode는 `operatingmode`가 `hami-core`인 Node에서 동작하는 기본 Mode로, 하나의 GPU를 Time-slicing으로 공유하는 Container들에게 HAMi Device Plugin이 HAMi-core를 주입하여 vGPU의 Memory 크기 제한과 SM 사용률 제한을 수행한다. 이 절의 Shell 블록은 모두 Nvidia RTX 5060 Ti 16GB GPU 1장이 장착된 `192.168.1.32` 단일 Server에 Kubernetes v1.34.12와 HAMi 2.11.0을 설치한 환경에서의 실측 결과이다.
+HAMi-core Mode는 `operatingmode`가 `hami-core`인 Node에서 동작하는 기본 Mode로, 하나의 GPU를 Time-slicing으로 공유하는 Container들에게 HAMi Device Plugin이 HAMi-core를 주입하여 vGPU의 Memory 크기 제한과 SM 사용률 제한을 수행한다.
 
 #### 1.4.1. HAMi-core 주입
 
-[Figure 2]의 방식으로 HAMi-core가 주입되어도 vGPU는 Container에 별도의 가상 장치로 보이지 않는다. 부풀려진 vGPU의 Device ID (`<UUID>-<n>`) 는 kubelet의 할당 관리에만 이용되고 `NVIDIA_VISIBLE_DEVICES`에는 물리 GPU의 UUID가 그대로 전달되기 때문에, Container가 인식하는 CUDA Device의 단위는 vGPU가 아니라 물리 GPU이며 HAMi-core는 이 Device의 사용량만 제한한다. 같은 물리 GPU의 vGPU 두 개를 하나의 Container에 할당해도 Container에는 같은 UUID의 Device 하나로 보일 뿐 구분할 수 없으며, 이것이 하나의 Container가 하나의 물리 GPU에서 vGPU를 최대 하나만 할당받는 원인이다. 따라서 하나의 Container가 요청한 다수의 vGPU는 항상 서로 다른 물리 GPU에 하나씩 배치되며, `binpack`이나 `spread` 같은 Scheduling 정책은 이 배치를 바꾸지 않고 어느 물리 GPU들을 선택할지만 결정한다.
-
-```yaml {caption="[File 4] hami-isolation-test.yaml", linenos=table}
+```yaml {caption="[File 4] hami-core-isolation-test.yaml", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
-  name: hami-isolation-test
+  name: hami-core-isolation-test
 spec:
   containers:
   - name: cuda
@@ -185,47 +183,67 @@ spec:
     command: ["sleep", "infinity"]
     env:
     - name: GPU_CORE_UTILIZATION_POLICY
-      value: force
+      value: force               # always enforce the SM utilization limit
     resources:
       limits:
-        nvidia.com/gpu: 1
-        nvidia.com/gpumem: 2000
-        nvidia.com/gpucores: 30
+        nvidia.com/gpu: 2        # two vGPUs, one per physical GPU
+        nvidia.com/gpumem: 2000  # memory limit per vGPU (MiB)
+        nvidia.com/gpucores: 30  # SM utilization limit per vGPU (%)
 ```
 
-```shell {caption="[Shell 1] Test Pod 생성과 vGPU 환경 변수 확인"}
-$ kubectl apply -f hami-isolation-test.yaml
-pod/hami-isolation-test created
+```shell {caption="[Shell 1] Test Pod 생성과 vGPU 할당 확인"}
+# Create the test pod requesting two vGPUs
+$ kubectl apply -f hami-core-isolation-test.yaml
+pod/hami-core-isolation-test created
 
-$ kubectl exec hami-isolation-test -- env | grep -E 'CUDA_DEVICE|GPU_CORE' | sort
+# Allocation annotations recorded by the HAMi scheduler
+$ kubectl get pod hami-core-isolation-test -o yaml | grep 'hami.io/'
+    hami.io/bind-phase: success
+    hami.io/bind-time: "1797049186"
+    hami.io/vgpu-devices-allocated: GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b,NVIDIA,2000,30:GPU-52223a4f-dd08-9883-d754-313745143acd,NVIDIA,2000,30:;
+    hami.io/vgpu-devices-to-allocate: ;;
+    hami.io/vgpu-node: ip-10-210-73-17.ap-northeast-2.compute.internal
+    hami.io/vgpu-time: "1797049186"
+
+# Limit environment variables injected by the HAMi device plugin
+$ kubectl exec hami-core-isolation-test -- env | grep -E 'CUDA_DEVICE|GPU_CORE|NVIDIA_VISIBLE' | sort
 CUDA_DEVICE_MEMORY_LIMIT_0=2000m
+CUDA_DEVICE_MEMORY_LIMIT_1=2000m
 CUDA_DEVICE_MEMORY_SHARED_CACHE=/usr/local/vgpu/usage.cache
 CUDA_DEVICE_SM_LIMIT=30
 GPU_CORE_UTILIZATION_POLICY=force
+NVIDIA_VISIBLE_DEVICES=GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b,GPU-52223a4f-dd08-9883-d754-313745143acd
 
-$ kubectl exec hami-isolation-test -- cat /etc/ld.so.preload
+# HAMi-core registered in the dynamic linker preload file
+$ kubectl exec hami-core-isolation-test -- cat /etc/ld.so.preload
 /usr/local/vgpu/libvgpu.so
+
+# GPUs visible inside the container (physical GPU UUIDs)
+$ kubectl exec hami-core-isolation-test -- nvidia-smi -L
+GPU 0: NVIDIA L4 (UUID: GPU-52223a4f-dd08-9883-d754-313745143acd)
+GPU 1: NVIDIA L4 (UUID: GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b)
 ```
 
-[File 4]는 2000MiB Memory와 30% SM 사용률로 제한된 vGPU 하나를 요청하는 Test Pod 예제이다. `GPU_CORE_UTILIZATION_POLICY=force`로 같은 GPU를 이용하는 다른 Container가 없어도 SM 사용률 제한을 강제하며, 이미지는 CUDA 13.0 PyTorch가 포함된 vLLM 공식 이미지를 재활용한다. Test Node의 GPU를 이용하는 다른 Workload는 측정 동안 중지하였다.
+[File 4]는 2000MiB의 Memory와 30%의 SM 사용률로 제한된 vGPU 두 개를 요청하는 Test Pod이며, L4 GPU 4장이 장착된 Node에서 동작한다. `GPU_CORE_UTILIZATION_POLICY=force`는 같은 GPU를 이용하는 다른 Container가 없어도 SM 사용률 제한을 강제하며, 이미지는 CUDA PyTorch가 포함된 vLLM 공식 이미지를 재활용한다.
 
-[Shell 1]은 Pod 생성 후 Container 안의 환경 변수와 Preload 설정을 나타내고 있다. `nvidia.com/gpumem`, `nvidia.com/gpucores` 요청에 맞춘 `CUDA_DEVICE_MEMORY_LIMIT_0`과 `CUDA_DEVICE_SM_LIMIT`, 그리고 `/etc/ld.so.preload` 파일에 등록된 `libvgpu.so`를 확인할 수 있다.
+[Shell 1]은 Pod 생성 후 HAMi Scheduler가 기록한 Annotation과 HAMi Device Plugin이 주입한 환경 변수를 나타내고 있다. NVIDIA GPU는 Annotation 이름의 Accelerator 부분에 초기 구현의 이름인 `vgpu`를 이용하며, 기록된 Annotation의 의미는 다음과 같다.
 
-```yaml {caption="[File 5] Test Pod에 기록된 HAMi Annotation", linenos=table}
-apiVersion: v1
-kind: Pod
-metadata:
-  name: hami-isolation-test
-  annotations:
-    hami.io/vgpu-devices-to-allocate: ;;
-    hami.io/vgpu-devices-allocated: GPU-034026c4-...,NVIDIA,2000,30:;
-    hami.io/vgpu-node: gpu
-    hami.io/bind-phase: success
-    hami.io/bind-time: "1795279541"
-    hami.io/vgpu-time: "1795279541"
-```
+* `hami.io/vgpu-devices-allocated` : HAMi Scheduler가 선택한 할당 내역이다. 요청한 vGPU 두 개가 `:` 구분자를 사이에 두고 `UUID,Type,Memory,Core` 형식으로 기록되어 있다.
+* `hami.io/vgpu-devices-to-allocate` : 할당을 기다리는 vGPU 목록이다. 할당이 완료되었기 때문에 Container 구분자만 남아 있다.
+* `hami.io/bind-phase`, `hami.io/bind-time` : Bind 단계의 상태와 시각이다. 할당이 완료되어 `success`이다.
+* `hami.io/vgpu-node`, `hami.io/vgpu-time` : vGPU가 배치된 Node와 Node가 선택된 시각이다.
 
-[File 5]는 Test Pod에 기록된 HAMi Annotation을 나타내고 있다. NVIDIA GPU는 Annotation 이름의 Accelerator 부분에 초기 구현의 이름인 `vgpu`를 이용하기 때문에 `hami.io/vgpu-devices-allocated` 같은 이름을 쓰며, Accelerator 종류를 나타내는 Type에는 `NVIDIA`가 기록된다. 할당이 완료되었기 때문에 `hami.io/vgpu-devices-to-allocate`에는 Container 구분자만 남아 있고 `hami.io/bind-phase`는 `success`이다. HAMi Device Plugin은 `Allocate()` 시점에 이 Annotation을 읽어서 할당할 GPU와 제한 값을 파악하며, 그 결과가 [Shell 1]의 환경 변수로 주입된 것이다.
+HAMi Device Plugin은 `Allocate()` 시점에 이 Annotation을 읽어서 할당할 GPU와 제한 값을 파악하고 다음의 환경 변수로 주입하며, `/etc/ld.so.preload`에는 `libvgpu.so`를 등록한다.
+
+* `CUDA_DEVICE_MEMORY_LIMIT_<N>` : vGPU마다 하나씩 주입되는 Memory 크기 제한이다.
+* `CUDA_DEVICE_SM_LIMIT` : 모든 vGPU에 공통으로 적용되는 SM 사용률 제한이다.
+* `CUDA_DEVICE_MEMORY_SHARED_CACHE` : HAMi-core의 공유 Cache 파일 경로이다.
+* `NVIDIA_VISIBLE_DEVICES` : Container에 보일 GPU 목록이며, 물리 GPU의 UUID가 그대로 담긴다.
+* `GPU_CORE_UTILIZATION_POLICY` : 주입된 값이 아니라 [File 4]에서 직접 설정한 SM 사용률 제한 정책이다.
+
+[Figure 2]의 방식으로 HAMi-core가 주입되어도 vGPU는 Container에 별도의 가상 장치로 보이지 않는다. 부풀려진 vGPU의 Device ID (`<UUID>-<n>`) 는 kubelet의 할당 관리에만 이용되고, [Shell 1]의 `NVIDIA_VISIBLE_DEVICES`와 `nvidia-smi -L`에는 물리 GPU의 UUID가 그대로 나타나기 때문에, Container가 인식하는 CUDA Device의 단위는 vGPU가 아니라 물리 GPU이며 HAMi-core는 이 Device의 사용량만 제한한다.
+
+HAMi-core Mode에서는 같은 물리 GPU의 vGPU 두 개를 하나의 Container에 할당해도 같은 UUID의 Device 하나로 보일 뿐 구분할 수 없기 때문에, 하나의 Container는 하나의 물리 GPU에서 vGPU를 최대 하나만 할당받는다. [Shell 1]의 Annotation에 서로 다른 물리 GPU UUID 두 개가 기록된 것처럼 다수의 vGPU는 항상 서로 다른 물리 GPU에 하나씩 배치되며, `hami.io/gpu-scheduler-policy`에 지정하는 `binpack`이나 `spread` 같은 Scheduling 정책은 이 배치를 바꾸지 않고 어느 물리 GPU들을 선택할지만 결정한다.
 
 다만 GPU를 통째로 할당받는 Container에는 HAMi-core가 주입되지 않는다. Container가 할당받은 모든 GPU의 Memory 전체를 요청하고 SM 사용률을 요청하지 않거나 `100`으로 요청하면, HAMi Device Plugin은 `/etc/ld.so.preload`를 Mount하는 대신 `CUDA_DISABLE_CONTROL=true` 환경 변수를 주입하여 HAMi-core의 제한을 끈다.
 
@@ -238,32 +256,34 @@ vGPU의 Memory 크기 제한과 SM 사용률 제한은 Container 내부의 HAMi-
 Memory 크기 제한은 Memory 할당 API를 가로채서 수행된다. `libvgpu.so`는 `cuMemAlloc()` 같은 Memory 할당 함수가 호출될 때마다 Container의 GPU Memory 사용량을 추적하며, 사용량이 `CUDA_DEVICE_MEMORY_LIMIT` 환경 변수에 설정된 제한을 초과하면 CUDA의 OOM (Out of Memory) Error를 반환한다. 또한 `cuMemGetInfo()` 같은 Memory 조회 함수는 물리 GPU의 Memory 크기 대신 vGPU의 Memory 크기를 반환하도록 가로채지기 때문에, App과 `nvidia-smi` 명령어는 vGPU의 Memory 크기를 전체 Memory 크기로 인식한다.
 
 ```shell {caption="[Shell 2] vGPU Memory 제한 확인"}
-$ kubectl exec hami-isolation-test -- nvidia-smi --query-gpu=memory.total --format=csv
+# Total memory seen inside the container (replaced with the vGPU size)
+$ kubectl exec hami-core-isolation-test -- nvidia-smi --query-gpu=memory.total --format=csv
 memory.total [MiB]
 2000 MiB
+2000 MiB
 
-$ kubectl exec hami-isolation-test -- python3 -c '
+# Allocate 1200MB within the 2000MiB limit
+$ kubectl exec hami-core-isolation-test -- python3 -c '
 import torch
 x = torch.empty(1_200_000_000, dtype=torch.uint8, device="cuda")
 print(f"alloc OK, used {torch.cuda.memory_allocated()/2**20:.0f} MiB")'
-[HAMI-core Msg(69:124674156162752:multiprocess_memory_limit.c:855)]: Cleanup on exit for PID 69
-[HAMI-core Msg(69:124674156162752:multiprocess_memory_limit.c:891)]: Exit cleanup complete for PID 69
 alloc OK, used 1144 MiB
 
-$ kubectl exec hami-isolation-test -- python3 -c '
+# Allocate 2500MB beyond the limit
+$ kubectl exec hami-core-isolation-test -- python3 -c '
 import torch
 try:
     x = torch.empty(2_500_000_000, dtype=torch.uint8, device="cuda")
 except RuntimeError as e:
     print("OOM:", str(e).split(".")[0])'
-[HAMI-core ERROR (pid:105 thread=128301757093696 allocator.c:40)]: Device 0 OOM 2636120064 / 2097152000
-[W1121 16:50:16.966628263 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 2501902336 bytes (free: 1962934272, total: 2097152000).
-[HAMI-core ERROR (pid:105 thread=128301757093696 allocator.c:40)]: Device 0 OOM 2636120064 / 2097152000
-[W1121 16:50:16.970781125 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 2501902336 bytes (free: 1962934272, total: 2097152000).
+[HAMI-core ERROR (pid:207 thread=140344642049856 allocator.c:40)]: Device 0 OOM 2696937472 / 2097152000
+[W1212 04:53:15.612983280 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 2501902336 bytes (free: 1902116864, total: 2097152000).
+[HAMI-core ERROR (pid:207 thread=140344642049856 allocator.c:40)]: Device 0 OOM 2696937472 / 2097152000
+[W1212 04:53:15.613060573 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 2501902336 bytes (free: 1902116864, total: 2097152000).
 OOM: CUDA out of memory
 ```
 
-[Shell 2]는 Memory 제한이 적용되는 모습을 나타내고 있다. `nvidia-smi`는 Pod 안에서 전체 Memory를 `2000 MiB`로 보고하여 HAMi-core가 `cuMemGetInfo()` 결과를 vGPU 크기로 치환한 것을 확인할 수 있다. 1200MB 할당은 제한 안이라 성공하지만, 2500MB 할당은 HAMi-core의 `Device 0 OOM 2636120064 / 2097152000` Log와 함께 거부되어 PyTorch는 `CUDA out of memory`를 반환한다. 로그의 `2097152000` Byte는 `2000 MiB`를 Byte로 환산한 값이다.
+[Shell 2]는 Memory 제한이 적용되는 모습을 나타내고 있다. `nvidia-smi`는 Pod 안에서 두 vGPU의 전체 Memory를 각각 `2000 MiB`로 보고하여 HAMi-core가 `cuMemGetInfo()` 결과를 vGPU 크기로 치환한 것을 확인할 수 있다. 1200MB 할당은 제한 안이라 성공하지만, 2500MB 할당은 HAMi-core의 `Device 0 OOM 2696937472 / 2097152000` Log와 함께 거부되어 PyTorch는 `CUDA out of memory`를 반환한다. 로그의 `2097152000` Byte는 `2000 MiB`를 Byte로 환산한 값이며, 제한은 vGPU 단위이기 때문에 Device 0의 OOM과 무관하게 Device 1의 2000MiB는 그대로 이용할 수 있다.
 
 SM 사용률 제한은 Kernel 실행 API를 가로채서 수행된다. `libvgpu.so`는 GPU의 사용률을 주기적으로 측정하면서 Token 기반으로 Kernel 실행 가능 여부를 관리하며, `cuLaunchKernel()` 같은 Kernel 실행 함수가 호출될 때 Token이 부족하면 Kernel 실행을 지연시켜 vGPU의 SM 사용률을 `CUDA_DEVICE_SM_LIMIT` 환경 변수에 설정된 제한 이하로 유지한다. 제한 동작은 `GPU_CORE_UTILIZATION_POLICY` 환경 변수로 다음과 같이 변경할 수 있다.
 
@@ -272,36 +292,33 @@ SM 사용률 제한은 Kernel 실행 API를 가로채서 수행된다. `libvgpu.
 * `disable` : SM 사용률 제한을 수행하지 않는다.
 
 ```shell {caption="[Shell 3] SM 사용률 제한 확인"}
-$ kubectl exec hami-isolation-test -- python3 -c '
+# Run a continuous matmul load on vGPU 0
+$ kubectl exec hami-core-isolation-test -- python3 -c '
 import torch, time
 a = torch.randn(2048, 2048, device="cuda"); b = torch.randn(2048, 2048, device="cuda")
-end = time.time() + 90
+end = time.time() + 120
 while time.time() < end:
     c = a @ b; torch.cuda.synchronize()' &
 
+# Port-forward to the vgpu-monitor metrics port
+$ kubectl -n addon-hami port-forward pod/hami-device-plugin-rbsr7 19394:9394 &
+# Sample the per-vGPU utilization metric three times
 $ for i in 1 2 3; do
-    curl -s 'http://192.168.1.32:30900/api/v1/query?query=hami_container_device_utilization_ratio' \
-      | python3 -c 'import json,sys;r=json.load(sys.stdin)["data"]["result"];print([(e["metric"]["pod"], e["value"][1]) for e in r])'
-    sleep 5
+    curl -s http://127.0.0.1:19394/metrics | grep -v "^#" | grep -i "utilization.*hami-core-isolation" | head -4
+    echo "---"; sleep 5
   done
-[('hami-isolation-test', '32')]
-[('hami-isolation-test', '32')]
-[('hami-isolation-test', '32')]
-
-$ nvidia-smi dmon -s u -c 10 -o T | awk 'NR>2 {print $1, "sm="$3"%"}'
-01:51:12 sm=38%
-01:51:13 sm=37%
-01:51:14 sm=26%
-01:51:15 sm=12%
-01:51:16 sm=34%
-01:51:17 sm=39%
-01:51:18 sm=27%
-01:51:19 sm=19%
-01:51:20 sm=37%
-01:51:21 sm=38%
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-52223a4f-dd08-9883-d754-313745143acd",namespace="default",pod="hami-core-isolation-test",vdevice_index="0",zone="vGPU"} 27
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b",namespace="default",pod="hami-core-isolation-test",vdevice_index="1",zone="vGPU"} 0
+---
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-52223a4f-dd08-9883-d754-313745143acd",namespace="default",pod="hami-core-isolation-test",vdevice_index="0",zone="vGPU"} 31
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b",namespace="default",pod="hami-core-isolation-test",vdevice_index="1",zone="vGPU"} 0
+---
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-52223a4f-dd08-9883-d754-313745143acd",namespace="default",pod="hami-core-isolation-test",vdevice_index="0",zone="vGPU"} 28
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b",namespace="default",pod="hami-core-isolation-test",vdevice_index="1",zone="vGPU"} 0
+---
 ```
 
-[Shell 3]은 Pod 안에서 matmul을 지속적으로 수행하는 동안의 SM 사용률을 두 Source에서 샘플링한 결과이다. `vgpu-monitor`가 노출하는 `hami_container_device_utilization_ratio` Metric은 `32`로 요청한 30% 제한에 수렴하며, Host의 `nvidia-smi dmon`도 1초 단위 샘플에서 12%와 39% 사이를 오가며 제한값 근처에 머문다. HAMi-core가 Kernel 실행을 지연시켜 사용률을 조절하기 때문에, 순간 샘플은 제한값 위아래로 변동하지만 평균은 제한값에 맞춰진다.
+[Shell 3]은 Pod 안에서 matmul을 지속적으로 수행하는 동안, Node의 `vgpu-monitor`가 노출하는 Metric을 Port-forward로 직접 조회한 결과이다. `hami_container_device_utilization_ratio` Metric은 vGPU (`vdevice_index`) 단위로 노출되며, 부하를 받은 vGPU 0은 27~31로 요청한 30% 제한에 수렴하고 부하가 없는 vGPU 1은 0을 유지한다. HAMi-core가 Kernel 실행을 지연시켜 사용률을 조절하기 때문에, 순간 샘플은 제한값 위아래로 변동하지만 평균은 제한값에 맞춰진다.
 
 HAMi-core가 GPU의 시간을 직접 분할하는 것은 아니다. 하나의 GPU를 공유하는 Container들의 연산은 NVIDIA Driver와 GPU의 **Time-slicing**으로 번갈아 실행되며, `libvgpu.so`는 그 앞단에서 Kernel 실행을 지연시켜 사용률만 조절한다. 반면 Memory는 시간으로 나뉘지 않고 모든 Container의 Data가 GPU Memory에 동시에 상주하며, `libvgpu.so`는 할당량만 제한한다. 여러 Process의 Kernel을 동시에 실행하는 **NVIDIA MPS** (Multi-Process Service) 기반의 공유는 HAMi Device Plugin에 구현되어 있지 않다.
 
@@ -322,11 +339,13 @@ HAMi-core Mode에서는 같은 GPU를 공유하는 Container 사이에 **우선�
 
 우선순위는 SM 사용률 제한이 `1`부터 `99` 사이인 Container에만 동작한다. HAMi-core는 `nvidia.com/gpucores`를 지정하지 않았거나 `100`으로 지정한 Container에서는 Kernel 실행 시 우선순위 처리를 건너뛰기 때문에, 이러한 Container는 다른 Container의 Kernel 실행을 멈추지 않으며 자신도 멈춰지지 않는다.
 
-```yaml {caption="[File 6] hami-priority-high.yaml", linenos=table}
+```yaml {caption="[File 5] hami-core-priority-high.yaml", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
-  name: hami-priority-high
+  name: hami-core-priority-high
+  annotations:
+    hami.io/gpu-scheduler-policy: "binpack"
 spec:
   containers:
   - name: cuda
@@ -341,7 +360,7 @@ spec:
   restartPolicy: Never
 ```
 
-```python {caption="[File 7] matmul-rate.py", linenos=table}
+```python {caption="[File 6] matmul-rate.py", linenos=table}
 import sys, time, torch
 dur = float(sys.argv[1])
 a = torch.randn(2048, 2048, device="cuda"); b = torch.randn(2048, 2048, device="cuda")
@@ -355,38 +374,52 @@ while time.time() - start < dur:
 ```
 
 ```shell {caption="[Shell 4] 우선순위에 따른 Kernel 실행 Blocking 확인"}
-$ kubectl apply -f hami-priority-high.yaml -f hami-priority-low.yaml
-pod/hami-priority-high created
-pod/hami-priority-low created
+# Create the low-priority pod first
+$ kubectl apply -f hami-core-priority-low.yaml
+pod/hami-core-priority-low created
+# Create the high-priority pod after the low one is running
+$ kubectl apply -f hami-core-priority-high.yaml
+pod/hami-core-priority-high created
 
-$ for p in high low; do echo "$p: $(kubectl exec hami-priority-$p -- env | grep -E 'CUDA_TASK_PRIORITY|CUDA_DEVICE_SM_LIMIT' | sort | tr '\n' ' ')"; done
+# Confirm that both pods share the same GPU through binpack
+$ for p in high low; do echo "$p: $(kubectl get pod hami-core-priority-$p -o jsonpath='{.metadata.annotations.hami\.io/vgpu-devices-allocated}')"; done
+high: GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b,NVIDIA,2000,50:;
+low: GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b,NVIDIA,2000,50:;
+
+# Priority injected as CUDA_TASK_PRIORITY
+$ for p in high low; do echo "$p: $(kubectl exec hami-core-priority-$p -- env | grep -E 'CUDA_TASK_PRIORITY|CUDA_DEVICE_SM_LIMIT' | sort | tr '\n' ' ')"; done
 high: CUDA_DEVICE_SM_LIMIT=50 CUDA_TASK_PRIORITY=0
 low: CUDA_DEVICE_SM_LIMIT=50 CUDA_TASK_PRIORITY=1
 
-$ for p in high low; do kubectl cp matmul-rate.py hami-priority-$p:/tmp/matmul-rate.py; done
+# Copy the matmul script into both pods
+$ for p in high low; do kubectl cp matmul-rate.py hami-core-priority-$p:/tmp/matmul-rate.py; done
 
-$ kubectl exec hami-priority-low -- python3 /tmp/matmul-rate.py 95 | sed 's/^/low  /' &
-$ sleep 30; kubectl exec hami-priority-high -- python3 /tmp/matmul-rate.py 30 | sed 's/^/high /'
-low  11:19:58 882 matmul/s
-low  11:20:03 889 matmul/s
-low  11:20:08 886 matmul/s
-low  11:20:13 883 matmul/s
-low  11:20:18 881 matmul/s
-high 11:20:28 869 matmul/s
-high 11:20:33 878 matmul/s
-high 11:20:38 877 matmul/s
-high 11:20:43 877 matmul/s
-high 11:20:48 874 matmul/s
-low  11:21:03 85 matmul/s
-low  11:21:08 881 matmul/s
-low  11:21:13 878 matmul/s
-low  11:21:18 876 matmul/s
-low  11:21:23 876 matmul/s
+# Run low for 95 seconds, then high for 30 seconds starting 30 seconds later
+$ kubectl exec hami-core-priority-low -- python3 /tmp/matmul-rate.py 95 | sed 's/^/low  /' &
+$ sleep 30; kubectl exec hami-core-priority-high -- python3 /tmp/matmul-rate.py 30 | sed 's/^/high /'
+low  04:59:25 679 matmul/s
+low  04:59:30 697 matmul/s
+low  04:59:35 695 matmul/s
+low  04:59:40 693 matmul/s
+low  04:59:45 692 matmul/s
+low  04:59:50 690 matmul/s
+high 04:59:55 686 matmul/s
+high 05:00:00 689 matmul/s
+high 05:00:05 688 matmul/s
+high 05:00:10 687 matmul/s
+high 05:00:15 685 matmul/s
+low  05:00:30 2 matmul/s
+low  05:00:35 688 matmul/s
+low  05:00:40 684 matmul/s
+low  05:00:45 683 matmul/s
+low  05:00:50 681 matmul/s
 ```
 
-[File 6]은 우선순위 `0`으로 50%의 SM 사용률을 요청하는 Pod이며, `hami-priority-low` Pod는 이름과 `nvidia.com/priority: 1`만 다르다. [File 7]은 2048 × 2048 행렬 곱셈을 반복하면서 5초마다 초당 실행 횟수를 출력하는 Script이다. [Shell 4]는 두 Pod를 같은 GPU에 생성하고, 낮은 우선순위의 Pod가 Script를 실행하는 도중에 높은 우선순위의 Pod가 30초 동안 Script를 실행한 결과이며, 두 명령어의 출력은 시각 순서로 정렬하였다. Test 동안 GPU를 이용하는 다른 Workload는 중지하였다.
+[File 5]는 우선순위 `0`으로 50%의 SM 사용률을 요청하는 Pod이며, `hami-core-priority-low` Pod는 이름과 `nvidia.com/priority: 1`만 다르다. Test Node는 GPU 4장을 가지고 있어 기본 정책인 `spread`로는 두 Pod가 서로 다른 GPU에 분산되기 때문에, `binpack` 정책으로 같은 GPU에 모았다. 두 Pod를 동시에 생성하면 Scheduling 경합으로 서로 다른 GPU에 배치될 수 있어 낮은 우선순위의 Pod가 Running이 된 후에 높은 우선순위의 Pod를 생성하였다. [File 6]은 2048 × 2048 행렬 곱셈을 반복하면서 5초마다 초당 실행 횟수를 출력하는 Script이다.
 
-[Shell 4]에서 `CUDA_TASK_PRIORITY` 환경 변수에 각 Pod의 우선순위가 주입된 것을 확인할 수 있다. 낮은 우선순위의 Pod는 혼자 GPU를 이용하는 동안 SM 사용률 제한이 50%임에도 초당 약 880회를 실행하는데, 같은 GPU를 이용하는 다른 Container가 없어 `default` 정책에 따라서 제한이 해제되었기 때문이다. 높은 우선순위의 Pod가 실행을 시작하면 낮은 우선순위의 Pod는 Blocking되어 약 45초 동안 출력이 없으며, 이 동안 높은 우선순위의 Pod는 같은 우선순위의 다른 Container가 없기 때문에 제한 없이 초당 약 875회를 실행한다. 11:21:03의 `85 matmul/s`는 Blocking 전후를 포함한 약 45초 구간의 평균값이며, 높은 우선순위의 Pod가 종료된 후 `vgpu-monitor`의 다음 주기에 Blocking이 해제되어 낮은 우선순위의 Pod는 다시 초당 약 880회를 실행한다.
+[Shell 4]는 두 Pod의 `hami.io/vgpu-devices-allocated` Annotation이 같은 GPU UUID를 담아 한 GPU를 공유하는 것을 확인한 후, 낮은 우선순위의 Pod가 Script를 실행하는 도중에 높은 우선순위의 Pod가 30초 동안 Script를 실행한 결과이며, 두 명령어의 출력은 시각 순서로 정렬하였다. `CUDA_TASK_PRIORITY` 환경 변수에는 각 Pod의 우선순위가 주입되어 있다.
+
+낮은 우선순위의 Pod는 혼자 GPU를 이용하는 동안 SM 사용률 제한이 50%임에도 초당 약 690회를 실행하는데, 같은 GPU를 이용하는 다른 Container가 없어 `default` 정책에 따라서 제한이 해제되었기 때문이다. 높은 우선순위의 Pod가 실행을 시작하면 낮은 우선순위의 Pod는 Blocking되어 약 40초 동안 출력이 없으며, 이 동안 높은 우선순위의 Pod는 같은 우선순위의 다른 Container가 없기 때문에 제한 없이 초당 약 687회를 실행한다. 05:00:30의 `2 matmul/s`는 Blocking 전후를 포함한 구간의 평균값이며, 높은 우선순위의 Pod가 종료된 후 `vgpu-monitor`의 다음 주기에 Blocking이 해제되어 낮은 우선순위의 Pod는 다시 초당 약 685회를 실행한다.
 
 ### 1.5. MIG Mode
 
@@ -400,7 +433,7 @@ MIG Mode의 동작은 HAMi-core Mode의 Test 환경이 아닌 별도의 환경�
 
 #### 1.5.1. MIG Profile 선택
 
-```yaml {caption="[File 8] MIG Mode를 지정하는 Pod 예제", linenos=table}
+```yaml {caption="[File 7] MIG Mode를 지정하는 Pod 예제", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -414,11 +447,11 @@ spec:
     command: ["sleep", "infinity"]
     resources:
       limits:
-        nvidia.com/gpu: 1
+        nvidia.com/gpu: 2
         nvidia.com/gpumem: 8000
 ```
 
-[File 8]은 MIG Instance로 8000MiB의 Memory를 요청하는 Pod의 예제를 나타내고 있다. HAMi Scheduler는 `migProfileAllowlist` 설정에 GPU 모델별로 정의된 MIG Profile 중에서, Pod가 `nvidia.com/gpumem` 또는 `nvidia.com/gpumem-percentage`로 요청한 Memory 크기를 수용하는 가장 작은 Profile을 선택한다. 예를 들어 A100 80GB GPU에는 `1g.10gb`, `2g.20gb`, `3g.40gb`, `4g.40gb`, `7g.79gb` Profile이 정의되어 있어 [File 8]의 Pod에는 `1g.10gb`가 선택된다.
+[File 7]은 8000MiB의 Memory를 갖는 MIG Instance 두 개를 요청하는 Pod의 예제를 나타내고 있다. HAMi Scheduler는 `migProfileAllowlist` 설정에 GPU 모델별로 정의된 MIG Profile 중에서, Pod가 `nvidia.com/gpumem` 또는 `nvidia.com/gpumem-percentage`로 요청한 Memory 크기를 수용하는 가장 작은 Profile을 선택한다. 예를 들어 A100 80GB GPU에는 `1g.10gb`, `2g.20gb`, `3g.40gb`, `4g.40gb`, `7g.79gb` Profile이 정의되어 있어 [File 7]의 Pod에는 vGPU마다 `1g.10gb`가 선택된다.
 
 MIG Profile은 Memory 크기만으로 선택되기 때문에 `nvidia.com/gpucores` 요청은 이용되지 않으며, 할당 내역에는 요청 값 대신 선택된 Profile의 Memory 크기와 Core 값이 기록된다. 특정 Profile을 선호하는 경우에는 Pod의 `nvidia.com/mig-profile-preference` Annotation에 `migProfileAllowlist`에 정의된 Profile 이름이나 `4g` 같은 Slice 접두사를 지정하며, 지정한 Profile이 Memory 크기를 수용하면 더 작은 Profile보다 먼저 선택된다. `nvidia.com/vgpu-mode` Annotation은 vGPU가 할당될 Mode를 고정하는 Annotation이며, 생략하면 HAMi Scheduler가 `mig` Node와 `hami-core` Node를 하나의 vGPU Pool로 취급하여 조건을 만족하는 Node를 자유롭게 선택한다.
 
@@ -432,14 +465,14 @@ HAMi Scheduler는 HAMi Device Plugin이 NVML로 조회하여 등록한 위치 �
 
 [Figure 4]는 Dynamic MIG의 할당 과정을 나타내고 있다.
 
-1. HAMi Scheduler는 [File 8]과 같이 선택한 MIG Profile과 함께 생성할 물리 위치까지 예약하여 Pod의 `hami.io/vgpu-mig-allocations` Annotation에 기록한다.
+1. HAMi Scheduler는 [File 7]과 같이 선택한 MIG Profile과 함께 생성할 물리 위치까지 예약하여 Pod의 `hami.io/vgpu-mig-allocations` Annotation에 기록한다.
 2. Pod가 Bind된 Node의 kubelet은 HAMi Device Plugin에게 `Allocate()` gRPC 요청을 전송한다.
 3. HAMi Device Plugin은 Pod의 Annotation에서 예약된 Profile과 위치를 조회한다.
 4. HAMi Device Plugin은 예약된 Profile의 GPU Instance와 Compute Instance를 NVML을 통해서 동적으로 생성하여 Container에 할당한다. 같은 위치에 같은 크기의 Idle 상태 MIG Instance가 있으면 새로 생성하지 않고 재사용한다.
 
 Pod가 종료되어도 MIG Instance는 바로 제거되지 않는다. 같은 Profile이 다시 요청될 때 MIG Instance를 제거하고 다시 생성하는 Overhead를 줄이기 위해서이며, 재사용되는 MIG Instance는 MIG UUID도 그대로 유지된다. HAMi Device Plugin은 5초 주기로 실행 중인 Pod의 `hami.io/vgpu-mig-allocations` Annotation과 자신이 관리하는 MIG Instance를 비교하여, 이용하는 Pod가 없는 MIG Instance를 Idle 상태로 전환한다. 반면 HAMi Scheduler는 종료되지 않은 Pod의 Annotation만으로 MIG Instance의 위치를 계산하기 때문에 Idle 상태의 MIG Instance가 차지한 위치를 빈 공간으로 간주하며, 새로 예약된 위치가 Idle 상태의 MIG Instance와 겹치면 HAMi Device Plugin은 겹치는 MIG Instance를 오래 이용되지 않은 순서대로 제거한 후 새로운 MIG Instance를 생성한다.
 
-```yaml {caption="[File 9] mig-config8.yaml (이름만 다른 mig-2g-b Pod와 mig-3g의 nodeSelector, tolerations는 생략)", linenos=table}
+```yaml {caption="[File 8] mig-config8.yaml (이름만 다른 mig-2g-b Pod와 mig-3g의 nodeSelector, tolerations는 생략)", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -487,7 +520,7 @@ spec:
         nvidia.com/gpumem: 19000
 ```
 
-[File 9]는 하나의 A100 위에 `2g.10gb` 2개와 `3g.20gb` 1개의 MIG Instance 조합을 구성하는 Pod를 나타내고 있다. 기본 Device Scheduling 정책인 `spread`는 vGPU를 서로 다른 GPU에 분산하기 때문에 `binpack` 정책으로 세 Pod의 vGPU를 같은 GPU에 모으며, 위치 선택 알고리즘에 따라서 `2g.10gb`는 위치 0과 2에, `3g.20gb`는 위치 4에 생성된다. 세 Pod가 같은 GPU에 모였는지와 예약된 Profile, 위치는 각 Pod의 `hami.io/vgpu-mig-allocations` Annotation으로 확인하고, 생성된 MIG Instance는 Pod 안의 `nvidia-smi -L` 출력으로 확인한다.
+[File 8]은 하나의 A100 위에 `2g.10gb` 2개와 `3g.20gb` 1개의 MIG Instance 조합을 구성하는 Pod를 나타내고 있다. 기본 Device Scheduling 정책인 `spread`는 vGPU를 서로 다른 GPU에 분산하기 때문에 `binpack` 정책으로 세 Pod의 vGPU를 같은 GPU에 모으며, 위치 선택 알고리즘에 따라서 `2g.10gb`는 위치 0과 2에, `3g.20gb`는 위치 4에 생성된다. 세 Pod가 같은 GPU에 모였는지와 예약된 Profile, 위치는 각 Pod의 `hami.io/vgpu-mig-allocations` Annotation으로 확인하고, 생성된 MIG Instance는 Pod 안의 `nvidia-smi -L` 출력으로 확인한다.
 
 ```shell {caption="[Shell 5] Config 8 구성 확인"}
 $ kubectl get pod mig-2g-a mig-2g-b mig-3g -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.hami\.io/vgpu-mig-allocations}{"\n"}{end}'
@@ -506,7 +539,7 @@ GPU 0: NVIDIA A100-SXM4-40GB (UUID: GPU-a8f9e013-12ae-4a95-a82b-6dde923e243a)
 
 [Shell 5]는 Config 8 구성이 완성된 모습을 나타내고 있다. 세 Pod의 `hami.io/vgpu-mig-allocations` Annotation은 모두 같은 `gpuUUID`를 담고 있어 `binpack` 정책으로 같은 GPU에 모인 것을 확인할 수 있고, `placement`의 `start`는 예상대로 `2g.10gb`가 0과 2, `3g.20gb`가 4이다. 각 Pod 안의 `nvidia-smi -L`은 Annotation의 `migUUID`와 일치하는 MIG Device 하나씩만 보여주어, HAMi Device Plugin이 예약된 Profile의 MIG Instance를 생성하여 Container에 전달한 것을 확인할 수 있다.
 
-```yaml {caption="[File 10] mig-config9.yaml (이름만 다른 mig-1g-b Pod와 nodeSelector, tolerations는 생략)", linenos=table}
+```yaml {caption="[File 9] mig-config9.yaml (이름만 다른 mig-1g-b Pod와 nodeSelector, tolerations는 생략)", linenos=table}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -526,7 +559,7 @@ spec:
         nvidia.com/gpumem: 4500
 ```
 
-[File 10]은 `mig-2g-b` Pod를 삭제한 후 적용하는 `1g.5gb` Pod 2개를 나타내고 있다. 삭제된 Pod의 `2g.10gb` Instance는 Idle 상태로 남지만 HAMi Scheduler는 그 위치를 빈 공간으로 간주하기 때문에, 새로 예약된 `1g.5gb` 위치가 Idle Instance와 겹치면 HAMi Device Plugin이 Idle Instance를 제거한 후 `1g.5gb` Instance 2개를 생성한다. 이를 통해서 같은 GPU의 구성이 `2g.10gb` 1개, `1g.5gb` 2개, `3g.20gb` 1개의 조합으로 전환되는 과정과, 전환되는 동안 동작 중인 `mig-2g-a`, `mig-3g` Pod의 MIG Instance가 유지되는지 확인한다.
+[File 9]는 `mig-2g-b` Pod를 삭제한 후 적용하는 `1g.5gb` Pod 2개를 나타내고 있다. 삭제된 Pod의 `2g.10gb` Instance는 Idle 상태로 남지만 HAMi Scheduler는 그 위치를 빈 공간으로 간주하기 때문에, 새로 예약된 `1g.5gb` 위치가 Idle Instance와 겹치면 HAMi Device Plugin이 Idle Instance를 제거한 후 `1g.5gb` Instance 2개를 생성한다. 이를 통해서 같은 GPU의 구성이 `2g.10gb` 1개, `1g.5gb` 2개, `3g.20gb` 1개의 조합으로 전환되는 과정과, 전환되는 동안 동작 중인 `mig-2g-a`, `mig-3g` Pod의 MIG Instance가 유지되는지 확인한다.
 
 ```shell {caption="[Shell 6] Config 9 전환과 Idle MIG Instance 재구성"}
 $ kubectl delete pod mig-2g-b
@@ -566,7 +599,7 @@ Xid `13`, `31`, `43`, `45`, `68`, `109`는 GPU 장애가 아닌 Application 오�
 
 Karpenter는 Pending Pod의 Resource 요청을 Instance Type의 capacity와 비교하여 Node를 프로비저닝하는데, `nvidia.com/gpumem` 같은 HAMi의 확장 Resource는 Karpenter가 모르는 Resource이기 때문에 이를 요청하는 Pod만으로는 Node 생성이 시작되지 않는다 (`no instance type has enough resources`).
 
-```yaml {caption="[File 11] vGPU Resource 프로비저닝을 위한 Karpenter NodeOverlay", linenos=table}
+```yaml {caption="[File 10] vGPU Resource 프로비저닝을 위한 Karpenter NodeOverlay", linenos=table}
 apiVersion: karpenter.sh/v1alpha1
 kind: NodeOverlay
 metadata:
@@ -581,7 +614,7 @@ spec:
     - p4d.24xlarge
 ```
 
-[File 11]은 이 문제를 해결하는 Karpenter의 **NodeOverlay** 예시를 나타내고 있다. p4d.24xlarge Instance Type의 capacity에 A100 40GB 8장 분량의 `nvidia.com/gpumem` (40960 × 8 = `327680`) 을 주입하여, Scheduling 시뮬레이션이 vGPU Resource 요청을 수용하고 Node를 프로비저닝하도록 한다. capacity는 Scheduling 시뮬레이션에만 쓰이고 실제 Node의 Allocatable과는 무관하다.
+[File 10]은 이 문제를 해결하는 Karpenter의 **NodeOverlay** 예시를 나타내고 있다. p4d.24xlarge Instance Type의 capacity에 A100 40GB 8장 분량의 `nvidia.com/gpumem` (40960 × 8 = `327680`) 을 주입하여, Scheduling 시뮬레이션이 vGPU Resource 요청을 수용하고 Node를 프로비저닝하도록 한다. capacity는 Scheduling 시뮬레이션에만 쓰이고 실제 Node의 Allocatable과는 무관하다.
 
 ```shell {caption="[Shell 7] MIG Mode가 꺼진 Node에서 MIG Instance 할당이 실패하는 모습"}
 $ kubectl describe pod mig-2g-a

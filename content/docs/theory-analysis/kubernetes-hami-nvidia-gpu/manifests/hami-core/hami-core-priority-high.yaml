@@ -1,8 +1,18 @@
+# 같은 GPU를 공유하는 우선순위 Test (binpack으로 한 GPU에 모은다)
 apiVersion: v1
 kind: Pod
 metadata:
-  name: hami-priority-high
+  name: hami-core-priority-high
+  annotations:
+    hami.io/gpu-scheduler-policy: "binpack"
 spec:
+  nodeSelector:
+    group: gpu-l4-hami
+  tolerations:
+  - key: group
+    operator: Equal
+    value: gpu-l4-hami
+    effect: NoSchedule
   containers:
   - name: cuda
     image: vllm/vllm-openai:latest

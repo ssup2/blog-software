@@ -1,0 +1,28 @@
+## annotations
+    hami.io/bind-phase: success
+    hami.io/bind-time: "1797049186"
+    hami.io/vgpu-devices-allocated: GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b,NVIDIA,2000,30:GPU-52223a4f-dd08-9883-d754-313745143acd,NVIDIA,2000,30:;
+    hami.io/vgpu-devices-to-allocate: ;;
+    hami.io/vgpu-node: ip-10-210-73-17.ap-northeast-2.compute.internal
+    hami.io/vgpu-time: "1797049186"
+    hami.io/vgpu-node: ip-10-210-73-17.ap-northeast-2.compute.internal
+## env
+CUDA_DEVICE_MEMORY_LIMIT_0=2000m
+CUDA_DEVICE_MEMORY_LIMIT_1=2000m
+CUDA_DEVICE_MEMORY_SHARED_CACHE=/usr/local/vgpu/usage.cache
+CUDA_DEVICE_SM_LIMIT=30
+GPU_CORE_UTILIZATION_POLICY=force
+NVIDIA_VISIBLE_DEVICES=GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b,GPU-52223a4f-dd08-9883-d754-313745143acd
+## preload
+/usr/local/vgpu/libvgpu.so
+## nvidia-smi -L
+GPU 0: NVIDIA L4 (UUID: GPU-52223a4f-dd08-9883-d754-313745143acd)
+GPU 1: NVIDIA L4 (UUID: GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b)
+[HAMI-core Msg(76:140576358579968:multiprocess_memory_limit.c:855)]: Cleanup on exit for PID 76
+[HAMI-core Msg(76:140576358579968:multiprocess_memory_limit.c:891)]: Exit cleanup complete for PID 76
+## memory.total
+memory.total [MiB]
+2000 MiB
+2000 MiB
+[HAMI-core Msg(83:140346064297728:multiprocess_memory_limit.c:855)]: Cleanup on exit for PID 83
+[HAMI-core Msg(83:140346064297728:multiprocess_memory_limit.c:891)]: Exit cleanup complete for PID 83

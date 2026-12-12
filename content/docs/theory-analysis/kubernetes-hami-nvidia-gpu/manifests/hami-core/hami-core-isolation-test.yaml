@@ -1,10 +1,16 @@
+# L4 GPU 4장 Node에서 vGPU 2개의 Memory/SM 격리를 확인하는 Test Pod
 apiVersion: v1
 kind: Pod
 metadata:
-  name: hami-isolation-test
-  namespace: default
+  name: hami-core-isolation-test
 spec:
-  enableServiceLinks: false
+  nodeSelector:
+    group: gpu-l4-hami
+  tolerations:
+  - key: group
+    operator: Equal
+    value: gpu-l4-hami
+    effect: NoSchedule
   containers:
   - name: cuda
     image: vllm/vllm-openai:latest
@@ -14,7 +20,6 @@ spec:
       value: force
     resources:
       limits:
-        nvidia.com/gpu: 1
+        nvidia.com/gpu: 2
         nvidia.com/gpumem: 2000
         nvidia.com/gpucores: 30
-  restartPolicy: Never

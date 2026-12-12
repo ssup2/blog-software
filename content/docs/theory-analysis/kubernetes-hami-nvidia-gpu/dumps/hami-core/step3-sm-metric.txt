@@ -1,0 +1,17 @@
+## metric names available
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-52223a4f-dd08-9883-d754-313745143acd",namespace="default",pod="hami-core-isolation-test",vdevice_index="0",zone="vGPU"} 31
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b",namespace="default",pod="hami-core-isolation-test",vdevice_index="1",zone="vGPU"} 0
+hami_container_device_utilization_ratio{container="hold",device_uuid="GPU-38aef058-c885-ae1c-e6d0-f5fcfad163cd",namespace="default",pod="hami-core-node-warmup",vdevice_index="0",zone="vGPU"} 0
+hami_host_gpu_memory_controller_utilization_ratio{device_index="0",device_type="NVIDIA L4",device_uuid="GPU-255b015d-a91e-16a2-6cef-97acd59783a6",node="ip-10-210-73-17.ap-northeast-2.compute.internal",zone="vGPU"} 0
+hami_host_gpu_memory_controller_utilization_ratio{device_index="1",device_type="NVIDIA L4",device_uuid="GPU-52223a4f-dd08-9883-d754-313745143acd",node="ip-10-210-73-17.ap-northeast-2.compute.internal",zone="vGPU"} 6
+hami_host_gpu_memory_controller_utilization_ratio{device_index="2",device_type="NVIDIA L4",device_uuid="GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b",node="ip-10-210-73-17.ap-northeast-2.compute.internal",zone="vGPU"} 0
+## samples (3x, 5s apart)
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-52223a4f-dd08-9883-d754-313745143acd",namespace="default",pod="hami-core-isolation-test",vdevice_index="0",zone="vGPU"} 27
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b",namespace="default",pod="hami-core-isolation-test",vdevice_index="1",zone="vGPU"} 0
+---
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-52223a4f-dd08-9883-d754-313745143acd",namespace="default",pod="hami-core-isolation-test",vdevice_index="0",zone="vGPU"} 31
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b",namespace="default",pod="hami-core-isolation-test",vdevice_index="1",zone="vGPU"} 0
+---
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-52223a4f-dd08-9883-d754-313745143acd",namespace="default",pod="hami-core-isolation-test",vdevice_index="0",zone="vGPU"} 28
+hami_container_device_utilization_ratio{container="cuda",device_uuid="GPU-d56f5ef1-4d89-6e21-4c96-530c2395eb1b",namespace="default",pod="hami-core-isolation-test",vdevice_index="1",zone="vGPU"} 0
+---

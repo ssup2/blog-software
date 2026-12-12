@@ -6,6 +6,52 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-12 HAMi-core Mode 전체를 alpha-kr-dev L4 환경에서 재실측 + File 4/5 통합 + Pod 이름 변경** (사용자 요청
+  "File 4·5 합치기, L4 멀티 GPU로 재테스트, Pod 이름에 Mode명", KR/EN 동시, 미커밋):
+  - **환경**: alpha-kr-dev `addon-hami` (HAMi Chart, scheduler + device-plugin DS `gpu=on,hami=on`),
+    Karpenter NodePool `alpha-kr-dev-gpu-l4-hami-g6-12xlarge` (g6.12xlarge, L4 24GB × 4, Label group=gpu-l4-hami/gpu=on/hami=on,
+    Taint group=gpu-l4-hami, nodeconfig operatingmode hami-core). NodePool/NodeClass/NodeOverlay는 env-charts에 이미 있었으나
+    ArgoCD karpenter-next-alpha-kr-dev가 OutOfSync — l4-hami 3개 리소스만 선택 Sync로 적용. **Overlay에 gpucores가 없어
+    gpucores 요청 Pod 프로비저닝 불가 발견** → env-charts PR #1609(nvidia.com/gpucores: 400)로 해결(merge+sync 완료).
+    부수 발견: HAMi Webhook은 gpu만 요청한 Pod에도 gpucores:100을 채움(전용 할당 의미) — warmup Pod 실측.
+  - **Pod 이름**: MIG 쪽(mig-*)과 대칭으로 Mode명 prefix — hami-isolation-test → `hami-core-isolation-test`,
+    hami-priority-high/low → `hami-core-priority-high/low`. manifests 파일명도 동일 변경, L4용 nodeSelector/tolerations 추가.
+  - **[File 4]+[File 5] 통합**: Annotation "작성 예" File(구 File 5)을 삭제하고 [Shell 1]에 실측 `kubectl get pod -o yaml |
+    grep hami.io/` 출력으로 흡수. [Shell 1] = apply → Annotation(두 vGPU가 서로 다른 UUID로 `:` 구분 기록) → env
+    (LIMIT_0/_1 vGPU마다, NVIDIA_VISIBLE_DEVICES 두 UUID) → preload → `nvidia-smi -L`(물리 UUID 그대로 = 정체성 실측).
+    File 재번호 6~11 → 5~10, 조사 3곳 교정.
+  - **gpu: 2 실측**: [File 4] gpu 2 — Annotation/환경 변수/nvidia-smi 모두 2개 단위로 재캡처. [Shell 2] memory.total 2000×2,
+    OOM `2696937472 / 2097152000`(W1212), vGPU 단위 제한 문장 추가. [Shell 3] 측정원 교체 — home Prometheus+dmon 대신
+    vgpu-monitor(9394) Port-forward 직접 조회, `hami_container_device_utilization_ratio` vdevice 0=27~31/1=0.
+  - **우선순위**: [File 5(구 6)]에 binpack Annotation 추가(GPU 4장이라 spread면 분산 — 같은 GPU 강제).
+    **동시 생성 시 Scheduling 경합으로 서로 다른 GPU 배치 실측** → 순차 생성으로 해결, 본문에 1문장 기재.
+    [Shell 4]에 같은 UUID 확인 단계 추가, 수치 L4 기준(~690/s, Blocking ~40초, 05:00:30 `2 matmul/s`).
+  - dumps/hami-core/step1~5 저장. RTX 5060 Ti 홈 환경 실측은 이 재실측으로 본문에서 완전히 대체됨.
+  - **[File 2]도 L4 실측으로 갱신** (사용자 요청, 같은 날): Node 회수 전에 `hami.io/node-nvidia-register` 재캡처
+    (dumps/hami-core/node-register-annotation.txt) — L4 4장, devmem 23034(24GB 표기 대비), index 0 GPU는 배열 마지막에
+    index 필드 생략으로 등장 → 설명의 "첫 번째 GPU처럼"을 "마지막 GPU처럼"으로 정정, UUID는 기존 관례대로 축약 표기.
+    [Shell 1]의 명령 5개에도 영문 주석 추가 (사용자 요청).
+  - **정체성 문단을 [Shell 1] 설명과 통합** (사용자 제안): 1.4.1 선두의 이론 문단을 제거하고 [Shell 1] 설명 뒤로 이동 —
+    블록([File 4]+[Shell 1])으로 절이 시작하고, 설명 4문단(File 4 / Annotation 상태 / 주입 체인 / 정체성·배치 규칙 2문단)이
+    따라오는 구성. NVIDIA_VISIBLE_DEVICES·nvidia-smi -L·Annotation의 두 UUID 실측이 정체성 서술의 증거로 직접 연결됨.
+  - **본문 블록에서 nodeSelector/tolerations 제거** (사용자 요청): [File 4]/[File 5] 블록과 설명 문장에서 Node 지정 세부를
+    제외 — manifests/의 재현 파일에는 유지되어 본문 블록과 차이 있음 (생략 명시도 사용자 요청으로 생략).
+  - **[Shell 1] 설명을 Annotation/환경 변수 개조식으로 전환** (사용자 제안): 산문 2문단 → Annotation 4항목(allocated 형식
+    `UUID,Type,Memory,Core`, to-allocate, bind-phase/time, vgpu-node/time) + 주입 문장 + 환경 변수 5항목(LIMIT_<N>,
+    SM_LIMIT, SHARED_CACHE, NVIDIA_VISIBLE_DEVICES, GPU_CORE_UTILIZATION_POLICY는 주입 아닌 File 4 직접 설정 명시).
+    2026-11-22에 중복으로 삭제했던 일반 Annotation 목록과 달리 실측 값 해설 중심이라 kubernetes-hami 본편과 역할이 다름.
+  - **블록 주석 추가** (사용자 요청): [File 1] resources 3줄, [File 3] annotations 2줄, [File 4] env+resources 4줄에
+    영문 inline 주석, [Shell 2~4]의 모든 명령 위에 동작 설명 영문 주석([Shell 1]은 기존에 완료). 배치 규칙 문단에
+    "HAMi-core Mode에서는" 한정과 hami.io/gpu-scheduler-policy 언급 추가도 같은 날 반영.
+- **2026-12-12 1.4 도입의 Test 환경 문장 제거** (사용자 요청, KR/EN 동시, 미커밋): "이 절의 Shell 블록은 모두 RTX 5060 Ti ...
+  실측 결과이다" 문장 삭제 — 본문에는 이제 HAMi-core 실측 환경 서술이 없음 (환경 기록은 이 CLAUDE.md의 Test 수행 상태가 유일).
+  1.5(MIG) 도입의 "HAMi-core Mode의 Test 환경이 아닌 별도의 환경" 문구는 선행 서술 없이도 문장이 성립해 유지.
+- **2026-12-12 창작 예제의 gpu 개수를 2로 통일** (사용자 "모든 예제 gpu 2로" 요청, KR/EN 동시, 미커밋): 창작 예제 3개만 변경 —
+  [File 1](기존 2), [File 3](GPU Scheduling 예제, 설명도 "vGPU 두 개"로), [File 8](MIG 예제, "MIG Instance 두 개 요청" +
+  "vGPU마다 1g.10gb 선택"으로 설명 수정). **실측 연계 4개는 1 유지**: [File 4](hami-isolation-test — Shell 1~3과 File 5
+  Annotation이 gpu 1 실측이고, Test Node GPU 1장이라 gpu 2는 서로 다른 물리 GPU 2개 필요로 Pending되어 재현 불가),
+  [File 6](priority — 두 Pod가 같은 GPU를 공유해야 성립), [File 9]/[File 10](MIG Config 8/9 — Pod 3개 × gpu 1 조합이
+  2g×2+3g 배치 실측의 전제). 사용자에게 유지 사유 보고함.
 - **2026-12-11 gpu-scheduler-policy를 하위 개조식으로 + 쉼표 조합 문단 분리** (사용자 "topology-aware도 포함 + 쉼표 역할 이해 안 됨",
   KR/EN 동시, 미커밋): bullet을 정책 4종 하위 개조식(binpack/spread 기본값/mutex/topology-aware)으로 재구성하고, 쉼표 조합은
   bullet 밖 별도 문단으로 — "나열된 정책은 모두 함께 적용, binpack/spread는 정렬 정책이라 서로 조합할 이유가 없고
@@ -350,7 +396,11 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## Test 수행 상태
 
-- Memory, SM 격리 (1.1, 1.4): **완료 (2026-10-18), 2026-11-22 2.11.0 재실측** — `manifests/hami-core/hami-isolation-test.yaml` 재현 파일 보관.
+- Memory, SM 격리 + 우선순위: **2026-12-12 alpha-kr-dev L4 환경에서 전면 재실측** (gpu 2, 위 기록 참조) —
+  재현: `aws sso login --profile alpha-sre` 후 manifests/hami-core/의 hami-core-*.yaml apply (L4 Node는 Karpenter가
+  gpu-l4-hami NodePool로 자동 프로비저닝, Pod 삭제 후 Node는 자동 회수). 우선순위 Test는 low Running 후 high 생성(동시 생성 시
+  다른 GPU로 분산되는 경합 있음). SM Metric은 hami-device-plugin Pod 9394 Port-forward로 조회.
+- (이전) Memory, SM 격리: 완료 (2026-10-18), 2026-11-22 2.11.0 재실측 — RTX 5060 Ti 홈 환경, 본문에서는 L4 재실측으로 대체됨.
   - RTX 5060 Ti 1장 (Blackwell) 환경이라 nvidia-smi 안에서 `LD_PRELOAD` 환경 변수는 안 보였고 `/etc/ld.so.preload` 파일 주입 방식 확인. 본문도 이에 맞춰 수정.
   - `CUDA_DEVICE_MEMORY_LIMIT_0=2000m` (단위: MiB), `CUDA_DEVICE_SM_LIMIT=30` 둘 다 Container 내 환경 변수로 주입.
 - 미수행:
@@ -379,7 +429,8 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 ## 폴더 구조
 
 - `index.md`, `index.en.md` — 문서 본문 (둘 다 draft).
-- `manifests/hami-core/` — HAMi-core Mode(1.3) 재현: hami-isolation-test, hami-wholegpu-test, hami-priority-high/low, matmul-rate.py.
+- `manifests/hami-core/` — HAMi-core Mode(1.4) 재현: hami-core-isolation-test, hami-core-priority-high/low, matmul-rate.py, hami-wholegpu-test(본문 외 보관).
+- `dumps/hami-core/` — 2026-12-12 L4 재실측 수집(step1 주입, step2 Memory, step3 SM Metric, step4 priority 배치, step5 Blocking).
 - `manifests/mig/` — MIG Mode(1.4) 재현: `mig-config8.yaml`(2g ×2 + 3g), `mig-config9.yaml`(1g ×2), `capture.sh`(단계별 Log·상태 수집, `KUBE_CONTEXT` 필요), `nodeoverlay.yaml`([File 12] 사본 — 실제 적용은 env-charts 경유).
   (초기 warmup/gpu-admin manifest는 NodeOverlay·userData 자동화로 불필요해져 삭제)
 - `dumps/mig/<step>/` — 단계별 수집 결과. step0-provision(Karpenter gpumem 거부), step1-mig-enable-pending(Ampere MIG pending 실측),

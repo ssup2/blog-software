@@ -1,0 +1,10 @@
+## device_count
+2
+## alloc 1200MB ok
+alloc OK, used 1144 MiB
+## alloc 2500MB oom
+[HAMI-core ERROR (pid:207 thread=140344642049856 allocator.c:40)]: Device 0 OOM 2696937472 / 2097152000
+[W1212 04:53:15.612983280 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 2501902336 bytes (free: 1902116864, total: 2097152000).
+[HAMI-core ERROR (pid:207 thread=140344642049856 allocator.c:40)]: Device 0 OOM 2696937472 / 2097152000
+[W1212 04:53:15.613060573 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 2501902336 bytes (free: 1902116864, total: 2097152000).
+OOM: CUDA out of memory
