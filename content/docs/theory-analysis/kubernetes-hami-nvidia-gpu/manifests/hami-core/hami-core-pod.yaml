@@ -1,10 +1,8 @@
-# 같은 GPU를 공유하는 우선순위 Test (binpack으로 한 GPU에 모은다)
+# L4 GPU 4장 Node에서 vGPU 2개의 Memory/SM 격리를 확인하는 Test Pod
 apiVersion: v1
 kind: Pod
 metadata:
-  name: hami-core-priority-low
-  annotations:
-    hami.io/gpu-scheduler-policy: "binpack"
+  name: hami-core-pod
 spec:
   nodeSelector:
     group: gpu-l4-hami
@@ -17,10 +15,11 @@ spec:
   - name: cuda
     image: vllm/vllm-openai:latest
     command: ["sleep", "infinity"]
+    env:
+    - name: GPU_CORE_UTILIZATION_POLICY
+      value: force
     resources:
       limits:
-        nvidia.com/gpu: 1
+        nvidia.com/gpu: 2
         nvidia.com/gpumem: 2000
-        nvidia.com/gpucores: 50
-        nvidia.com/priority: 1
-  restartPolicy: Never
+        nvidia.com/gpucores: 30

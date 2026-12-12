@@ -6,6 +6,16 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-12 HAMi-core Pod 이름 재변경** (사용자 요청, KR/EN + manifests, 미커밋): 기존 예제 네이밍(vgpu-pod, mig-pod)과
+  통일 — hami-core-isolation-test → `hami-core-pod`, hami-core-priority-high/low → `hami-core-priority-high-pod`/
+  `hami-core-priority-low-pod`. 본문 블록/캡션/출력(metric pod label 포함)과 manifests 파일명·name 필드 전부 치환.
+  dumps/hami-core/의 실측 원본 파일은 당시 이름(isolation-test 등) 그대로 보존 — 본문 출력의 Pod 이름은 rename에 맞춘
+  표기 치환임을 유의.
+- **2026-12-12 MIG 절 블록 주석 추가** (사용자 요청 — MIG 전반 검토 준비, KR/EN 동시, 미커밋): [File 7](vgpu-mode 고정,
+  gpu=Instance 개수, gpumem=최소 수용 Profile 선택), [File 8](annotation 3종 역할, gpumem 9000/19000의 Profile 대응),
+  [File 9](gpumem 4500 → 1g.5gb), [File 10](capacity = 40960×8, 시뮬레이션 전용), [Shell 5](Pod별 예약 Profile/위치,
+  Pod 안 MIG Device), [Shell 6](Config 8→9 교체, UUID 유지/1g 위치 2·3, Instance 수명 주기 로그), [Shell 7](MIG 꺼진 GPU
+  할당 실패, Plugin 복원 불가), [Shell 8](부팅 시 활성화, user script 재부팅)에 영문 주석.
 - **2026-12-12 가로채기 대상 CUDA 함수 개조식 추가** (사용자 질문 "전부 나열하면 너무 많나" → 카테고리안 적용, KR/EN 동시, 미커밋):
   HAMi-core main 실측 — CUDA Driver API 가로채기 278개(src/cuda/*.c CUresult 함수), NVML 244개. 전수 나열 대신 [Figure 3]
   가로채기 문단 끝에 "수백 개" 언급 + 제한 개입 3부류 개조식(Memory 할당·해제 / Memory 조회 — NVML nvmlDeviceGetMemoryInfo

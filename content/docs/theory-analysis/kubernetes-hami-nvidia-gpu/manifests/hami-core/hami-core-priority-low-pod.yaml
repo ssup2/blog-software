@@ -2,7 +2,7 @@
 apiVersion: v1
 kind: Pod
 metadata:
-  name: hami-core-priority-high
+  name: hami-core-priority-low-pod
   annotations:
     hami.io/gpu-scheduler-policy: "binpack"
 spec:
@@ -22,5 +22,5 @@ spec:
         nvidia.com/gpu: 1
         nvidia.com/gpumem: 2000
         nvidia.com/gpucores: 50
-        nvidia.com/priority: 0
+        nvidia.com/priority: 1
   restartPolicy: Never
