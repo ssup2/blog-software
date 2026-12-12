@@ -450,13 +450,13 @@ Once the higher-priority Pod starts running, the lower-priority Pod is Blocked w
 
 MIG Mode operates on Nodes whose `operatingmode` is `mig` and uses the Dynamic MIG feature, which dynamically creates and allocates MIG Instances according to vGPU requests. Unlike HAMi-core's Software Level limits, MIG isolates the GPU's SMs and Memory at the Hardware Level and thus provides a higher isolation level, and Pods request MIG Instances with the same vGPU Resources as in HAMi-core Mode. Also, since multiple MIG Instances can be created on one GPU, unlike HAMi-core Mode, multiple vGPUs requested by one Container can be placed on the same GPU together.
 
+#### 1.5.1. vs NVIDIA Device Plugin
+
 Dynamic MIG was introduced in v2.5.0. Initially, it switched the MIG configuration of the entire GPU in units of Geometries (Profile combinations) defined in the `knownMigGeometries` setting, but since Flexible MIG in v2.10.0, it has been restructured into a per-Profile reservation method, so MIG Instances are created and reclaimed per Workload without cordoning the Node. However, since HAMi must be solely responsible for creating and removing MIG Instances, GPU Operator's MIG Manager or the `mig-parted` tool cannot be operated together with HAMi.
 
 Since NVIDIA Device Plugin looks up already created MIG Instances when it starts and registers them with kubelet as Devices, the Device Plugin must be restarted after the MIG configuration changes for the changed Device list to be reflected. In contrast, HAMi Device Plugin registers vGPUs based on the parent GPU with kubelet even in MIG Mode, and creates MIG Instances while handling `Allocate()` and passes their UUIDs to the Container, so the Device Plugin does not need to be restarted when MIG Instances are created and reclaimed. However, if the GPU's MIG Mode is off, HAMi Device Plugin turns MIG Mode on by itself at the first allocation, and since Ampere GPUs such as A100 may require a GPU Reset or VM reboot to change MIG Mode, the allocation fails in that case.
 
-The behavior of MIG Mode is verified in a separate environment from the HAMi-core Mode Test environment. An EKS p4d.24xlarge Node with 8 A100-SXM4-40GB GPUs is used, and the Node Group the Node belongs to has the `group=gpu-a100-hami` Label and Taint, with `operatingmode` set to `mig` by matching this Label in `nodeconfig`. The default `migProfileAllowlist` for the A100 40GB GPU defines the `1g.5gb`, `2g.10gb`, `3g.20gb`, `4g.20gb`, and `7g.40gb` Profiles. Provisioning this Node with Karpenter and enabling MIG Mode has EKS-specific constraints, which are covered separately in 1.7.
-
-#### 1.5.1. MIG Profile Selection
+#### 1.5.2. MIG Profile Selection
 
 ```yaml {caption="[File 7] Example Pod specifying MIG Mode", linenos=table}
 apiVersion: v1
@@ -484,7 +484,7 @@ MIG Instances are created on the GPU's Memory Slices, and the start positions at
 
 From the position list that HAMi Device Plugin queries through NVML and registers, HAMi Scheduler selects positions by dividing the GPU into two halves, filling one half with small Profiles from its outer edge and keeping the other half free for half-size Profiles. For example, if `1g.5gb` or `2g.10gb` is created first on an empty A100 40GB GPU, it is placed at position 0, so `3g.20gb` can still be created at position 4 afterward, but `4g.20gb`, which can start only at position 0, cannot be created.
 
-#### 1.5.2. MIG Instance Allocation
+#### 1.5.3. MIG Instance Allocation
 
 {{< figure caption="[Figure 4] Dynamic MIG Allocation Process" src="images/hami-nvidia-dynamic-mig.png" width="900px" >}}
 
@@ -545,7 +545,7 @@ spec:
         nvidia.com/gpumem: 19000  # covered by 3g.20gb (20GB)
 ```
 
-[File 8] shows Pods that compose a combination of two `2g.10gb` and one `3g.20gb` MIG Instances on one A100. Since the default Device Scheduling policy `spread` distributes vGPUs across different GPUs, the `binpack` policy gathers the vGPUs of the three Pods on the same GPU, and according to the position selection algorithm, `2g.10gb` is created at positions 0 and 2 and `3g.20gb` at position 4. Whether the three Pods are gathered on the same GPU and the reserved Profiles and positions are checked with each Pod's `hami.io/vgpu-mig-allocations` Annotation, and the created MIG Instances are checked with the `nvidia-smi -L` output inside the Pods.
+The MIG Mode measurements are performed on a Node with eight A100-SXM4-40GB GPUs, and provisioning the Node and enabling MIG Mode are covered separately in 1.7. [File 8] shows Pods that compose a combination of two `2g.10gb` and one `3g.20gb` MIG Instances on one A100. Since the default Device Scheduling policy `spread` distributes vGPUs across different GPUs, the `binpack` policy gathers the vGPUs of the three Pods on the same GPU, and according to the position selection algorithm, `2g.10gb` is created at positions 0 and 2 and `3g.20gb` at position 4. Whether the three Pods are gathered on the same GPU and the reserved Profiles and positions are checked with each Pod's `hami.io/vgpu-mig-allocations` Annotation, and the created MIG Instances are checked with the `nvidia-smi -L` output inside the Pods.
 
 ```shell {caption="[Shell 5] Checking the Config 8 composition"}
 # Reserved profile and placement per pod: all three on the same GPU
@@ -626,7 +626,7 @@ Since there is no path that turns a GPU marked `Unhealthy` back to `Healthy`, th
 
 ### 1.7. EKS Karpenter Environment Setup
 
-The MIG Mode Tests in 1.5.1 and 1.5.2 assume a Node with MIG Mode enabled, and provisioning that Node with Karpenter on EKS requires two preparations. One is to let the Node be provisioned even with Pods requesting only vGPU Resources, and the other is to enable the GPU's MIG Mode at Node boot time.
+The MIG Mode Tests in 1.5.2 and 1.5.3 assume a Node with MIG Mode enabled, and provisioning that Node with Karpenter on EKS requires two preparations. One is to let the Node be provisioned even with Pods requesting only vGPU Resources, and the other is to enable the GPU's MIG Mode at Node boot time.
 
 Karpenter provisions a Node by comparing the Resource requests of Pending Pods with the capacity of the Instance Type, but it does not know HAMi's extended Resources such as `nvidia.com/gpumem`, so Node creation does not start only with Pods requesting them (`no instance type has enough resources`).
 
@@ -678,7 +678,7 @@ reboot   system boot  6.12.115-140.210 Mon Nov 23 16:50   still running
 reboot   system boot  6.12.115-140.210 Mon Nov 23 16:49 - 16:50  (00:01)
 ```
 
-[Shell 8] shows a Node to which the userData Script above is applied. The Instance first booted at 16:49 where the user script enabled MIG Mode and rebooted, and it booted again at 16:50 with all 8 GPUs enabled. On this Node, a Pod requesting a MIG Instance is placed immediately without the allocation failure of [Shell 7], allowing the Tests of [Shell 5] and [Shell 6] in 1.5.2 to be performed.
+[Shell 8] shows a Node to which the userData Script above is applied. The Instance first booted at 16:49 where the user script enabled MIG Mode and rebooted, and it booted again at 16:50 with all 8 GPUs enabled. On this Node, a Pod requesting a MIG Instance is placed immediately without the allocation failure of [Shell 7], allowing the Tests of [Shell 5] and [Shell 6] in 1.5.3 to be performed.
 
 ## 2. References
 

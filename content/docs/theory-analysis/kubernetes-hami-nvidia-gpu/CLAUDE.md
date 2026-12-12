@@ -6,6 +6,16 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-12 1.5 도입의 Test 환경 문단 제거** (사용자 요청, KR/EN 동시, 미커밋): EKS p4d/Node Group Label/
+  migProfileAllowlist 기본값 나열 문단 삭제. 1.5.2의 [File 8] 설명 첫머리에 "실측은 A100-SXM4-40GB 8장 Node에서 수행,
+  프로비저닝·MIG 활성화는 1.7" 한 문장만 유지. A100 40GB allowlist 5종 나열은 본문에서 빠짐(placement 문단이 Profile별
+  위치를 이미 서술).
+- **2026-12-12 `#### 1.5.1. vs NVIDIA Device Plugin` 신설** (사용자 제안, KR/EN 동시, 미커밋): 1.5 도입의 4문단 중
+  이력 문단(Dynamic MIG v2.5.0 → v2.10.0 Flexible, MIG Manager/mig-parted 병행 불가)과 upstream 대비 문단(정적 등록·재시작
+  필요 vs Allocate 중 동적 생성, Ampere Reset 제약)을 신설 하위 절로 이동 — 도입에는 Mode 정의와 Test 환경 문단만 남음.
+  기존 1.5.1/1.5.2(Profile 선택/Instance 할당) → 1.5.2/1.5.3 재번호, 상호참조 2곳(1.7의 "1.5.2와 1.5.3", "1.5.3의
+  [Shell 5]와 [Shell 6]") 갱신. 관련 Q&A: HAMi의 MIG 지원 = Dynamic MIG 단일(정적 사전 파티셔닝 미사용), 절 제목은
+  operatingmode 대응 위해 "MIG Mode" 유지 결정.
 - **2026-12-12 HAMi-core Pod 이름 재변경** (사용자 요청, KR/EN + manifests, 미커밋): 기존 예제 네이밍(vgpu-pod, mig-pod)과
   통일 — hami-core-isolation-test → `hami-core-pod`, hami-core-priority-high/low → `hami-core-priority-high-pod`/
   `hami-core-priority-low-pod`. 본문 블록/캡션/출력(metric pod label 포함)과 manifests 파일명·name 필드 전부 치환.
