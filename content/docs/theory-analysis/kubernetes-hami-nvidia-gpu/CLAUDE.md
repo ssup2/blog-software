@@ -6,6 +6,11 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-12 Time-slicing 문단 제거** (사용자 제안, KR/EN 동시, 미커밋): 1.4.2의 "HAMi-core가 GPU의 시간을 직접 분할하는 것은
+  아니다 ..." 문단 삭제 — Time-slicing 공유는 개요 bullet과 1.4 도입이 이미 서술. 고유 정보였던 MPS 미구현만
+  1.4.2 마지막 문단(vgpu-monitor Metric) 끝에 "한편 ..." 한 문장으로 유지. "직접 분할 아님/Memory 동시 상주" 뉘앙스는
+  본문에서 빠짐 (근거는 2026-11-06 기록 유지).
+
 - **2026-12-12 HAMi-core Mode 전체를 alpha-kr-dev L4 환경에서 재실측 + File 4/5 통합 + Pod 이름 변경** (사용자 요청
   "File 4·5 합치기, L4 멀티 GPU로 재테스트, Pod 이름에 Mode명", KR/EN 동시, 미커밋):
   - **환경**: alpha-kr-dev `addon-hami` (HAMi Chart, scheduler + device-plugin DS `gpu=on,hami=on`),
