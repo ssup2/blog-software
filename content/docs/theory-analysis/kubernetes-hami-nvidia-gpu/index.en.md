@@ -448,15 +448,15 @@ Once the higher-priority Pod starts running, the lower-priority Pod is Blocked w
 
 ### 1.5. MIG Mode
 
-MIG Mode operates on Nodes whose `operatingmode` is `mig` and uses the Dynamic MIG feature, which dynamically creates and allocates MIG Instances according to vGPU requests. Unlike HAMi-core's Software Level limits, MIG isolates the GPU's SMs and Memory at the Hardware Level and thus provides a higher isolation level, and Pods request MIG Instances with the same vGPU Resources as in HAMi-core Mode. Also, since multiple MIG Instances can be created on one GPU, unlike HAMi-core Mode, multiple vGPUs requested by one Container can be placed on the same GPU together.
+MIG Mode operates on Nodes whose `operatingmode` is `mig` and uses the **Dynamic MIG** feature, which dynamically creates and allocates MIG Instances according to vGPU requests. Unlike HAMi-core's Software Level limits, MIG isolates the GPU's SMs and Memory at the Hardware Level and thus provides a higher isolation level, and Pods request MIG Instances with the same vGPU Resources as in HAMi-core Mode. Also, since multiple MIG Instances can be created on one GPU, unlike HAMi-core Mode, multiple vGPUs requested by one Container can be placed on the same GPU together.
 
 #### 1.5.1. vs NVIDIA Device Plugin
 
-Dynamic MIG was introduced in v2.5.0. Initially, it switched the MIG configuration of the entire GPU in units of Geometries (Profile combinations) defined in the `knownMigGeometries` setting, but since Flexible MIG in v2.10.0, it has been restructured into a per-Profile reservation method, so MIG Instances are created and reclaimed per Workload without cordoning the Node. However, since HAMi must be solely responsible for creating and removing MIG Instances, GPU Operator's MIG Manager or the `mig-parted` tool cannot be operated together with HAMi.
+Since NVIDIA Device Plugin looks up already created MIG Instances when it starts and registers them with kubelet as Devices, the Device Plugin must be restarted after the MIG configuration changes for the changed Device list to be reflected. In contrast, HAMi Device Plugin registers vGPUs based on the parent GPU with kubelet even in MIG Mode, and creates MIG Instances while handling `Allocate()` and passes their UUIDs to the Container, so the Device Plugin does not need to be restarted when MIG Instances are created and reclaimed.
 
-Since NVIDIA Device Plugin looks up already created MIG Instances when it starts and registers them with kubelet as Devices, the Device Plugin must be restarted after the MIG configuration changes for the changed Device list to be reflected. In contrast, HAMi Device Plugin registers vGPUs based on the parent GPU with kubelet even in MIG Mode, and creates MIG Instances while handling `Allocate()` and passes their UUIDs to the Container, so the Device Plugin does not need to be restarted when MIG Instances are created and reclaimed. However, if the GPU's MIG Mode is off, HAMi Device Plugin turns MIG Mode on by itself at the first allocation, and since Ampere GPUs such as A100 may require a GPU Reset or VM reboot to change MIG Mode, the allocation fails in that case.
+However, if the GPU's MIG Mode is off, HAMi Device Plugin turns MIG Mode on by itself at the first allocation, and since Ampere GPUs such as A100 may require a GPU Reset or VM reboot to change MIG Mode, the allocation fails in that case. In addition, since HAMi must be solely responsible for creating and removing MIG Instances, GPU Operator's MIG Manager or the `mig-parted` tool cannot be operated together with HAMi.
 
-#### 1.5.2. MIG Profile Selection
+#### 1.5.2. MIG Instance Request
 
 ```yaml {caption="[File 7] Example Pod specifying MIG Mode", linenos=table}
 apiVersion: v1
@@ -476,28 +476,29 @@ spec:
         nvidia.com/gpumem: 8000  # the smallest profile covering this size is selected (MiB)
 ```
 
-[File 7] shows an example Pod requesting two MIG Instances, each with 8000MiB of Memory. Among the MIG Profiles defined per GPU model in the `migProfileAllowlist` setting, HAMi Scheduler selects the smallest Profile that covers the Memory size the Pod requested with `nvidia.com/gpumem` or `nvidia.com/gpumem-percentage`. For example, the `1g.10gb`, `2g.20gb`, `3g.40gb`, `4g.40gb`, and `7g.79gb` Profiles are defined for the A100 80GB GPU, so `1g.10gb` is selected for each vGPU of the Pod in [File 7].
+[File 7] shows an example Pod requesting two MIG Instances, each with 8000MiB of Memory. Setting `nvidia.com/gpu` to 2 or more lets one Container receive multiple MIG Instances, and since `nvidia.com/gpumem` applies to each single vGPU rather than to the Container as a whole, one MIG Profile covering the requested Memory is selected per vGPU.
 
 Since MIG Profiles are selected by Memory size only, the `nvidia.com/gpucores` request is not used, and the Memory size and Core value of the selected Profile are recorded in the allocation history instead of the requested values. To prefer a specific Profile, specify a Profile name defined in `migProfileAllowlist` or a Slice prefix such as `4g` in the Pod's `nvidia.com/mig-profile-preference` Annotation, and if the specified Profile covers the Memory size, it is selected before smaller Profiles. The `nvidia.com/vgpu-mode` Annotation fixes the Mode in which the vGPU is allocated, and if omitted, HAMi Scheduler treats `mig` Nodes and `hami-core` Nodes as one vGPU Pool and freely selects a Node that satisfies the conditions.
+
+#### 1.5.3. MIG Instance Allocation
+
+Among the MIG Profiles defined per GPU model in the `migProfileAllowlist` setting, HAMi Scheduler selects the smallest Profile that covers the Memory size the Pod requested with `nvidia.com/gpumem` or `nvidia.com/gpumem-percentage`. For example, the `1g.10gb`, `2g.20gb`, `3g.40gb`, `4g.40gb`, and `7g.79gb` Profiles are defined for the A100 80GB GPU, so `1g.10gb` is selected for each vGPU of the Pod in [File 7].
 
 MIG Instances are created on the GPU's Memory Slices, and the start positions at which each MIG Profile can be created are fixed. For example, the A100 40GB GPU has 8 Slices, and `1g.5gb` can start from 0 to 6, `2g.10gb` at 0, 2, 4, `3g.20gb` at 0, 4, and `4g.20gb` and `7g.40gb` only at 0. Therefore, the positions of MIG Instances created first limit the MIG Profiles that can be created afterward.
 
 From the position list that HAMi Device Plugin queries through NVML and registers, HAMi Scheduler selects positions by dividing the GPU into two halves, filling one half with small Profiles from its outer edge and keeping the other half free for half-size Profiles. For example, if `1g.5gb` or `2g.10gb` is created first on an empty A100 40GB GPU, it is placed at position 0, so `3g.20gb` can still be created at position 4 afterward, but `4g.20gb`, which can start only at position 0, cannot be created.
 
-#### 1.5.3. MIG Instance Allocation
-
 {{< figure caption="[Figure 4] Dynamic MIG Allocation Process" src="images/hami-nvidia-dynamic-mig.png" width="900px" >}}
 
 [Figure 4] shows the Dynamic MIG allocation process.
 
-1. HAMi Scheduler reserves the MIG Profile selected as in [File 7] together with the physical position to create it, and records them in the Pod's `hami.io/vgpu-mig-allocations` Annotation.
+1. HAMi Scheduler reserves the selected MIG Profile and the physical position to create it, and records them in the Pod's `hami.io/vgpu-mig-allocations` Annotation.
 2. kubelet on the Node to which the Pod is bound sends an `Allocate()` gRPC request to HAMi Device Plugin.
 3. HAMi Device Plugin looks up the reserved Profile and position from the Pod's Annotation.
-4. HAMi Device Plugin dynamically creates the GPU Instance and Compute Instance of the reserved Profile through NVML and allocates them to the Container. If an Idle MIG Instance of the same size exists at the same position, it reuses it instead of creating a new one.
+4. HAMi Device Plugin dynamically creates the GPU Instance and Compute Instance of the reserved Profile through NVML and allocates them to the Container.
 
-MIG Instances are not removed immediately when the Pod terminates. This reduces the overhead of removing and recreating MIG Instances when the same Profile is requested again, and a reused MIG Instance keeps the same MIG UUID. Every 5 seconds, HAMi Device Plugin compares the `hami.io/vgpu-mig-allocations` Annotations of running Pods with the MIG Instances it manages, and switches MIG Instances used by no Pod to the Idle state. In contrast, HAMi Scheduler calculates MIG Instance positions only from the Annotations of Pods that have not terminated, so it regards the positions occupied by Idle MIG Instances as free space, and when a newly reserved position overlaps Idle MIG Instances, HAMi Device Plugin removes the overlapping MIG Instances in order of least recent use and then creates the new MIG Instance.
-
-```yaml {caption="[File 8] mig-config8.yaml (the mig-2g-b Pod differing only in name and the nodeSelector and tolerations of mig-3g are omitted)", linenos=table}
+```yaml {caption="[File 8] mig-2g-a-pod.yaml, mig-2g-b-pod.yaml, mig-3g-pod.yaml", linenos=table}
+# mig-2g-a-pod.yaml
 apiVersion: v1
 kind: Pod
 metadata:
@@ -507,16 +508,6 @@ metadata:
     nvidia.com/mig-profile-preference: "2g.10gb"  # prefer this profile over smaller ones
     hami.io/gpu-scheduler-policy: "binpack"       # gather the three pods onto the same GPU
 spec:
-  nodeSelector:
-    group: gpu-a100-hami
-  tolerations:
-  - key: group
-    operator: Equal
-    value: gpu-a100-hami
-    effect: NoSchedule
-  - key: nvidia.com/gpu
-    operator: Exists
-    effect: NoSchedule
   containers:
   - name: cuda
     image: nvidia/cuda:12.4.0-base-ubuntu22.04
@@ -526,6 +517,26 @@ spec:
         nvidia.com/gpu: 1
         nvidia.com/gpumem: 9000   # covered by 2g.10gb (10GB)
 ---
+# mig-2g-b-pod.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mig-2g-b
+  annotations:
+    nvidia.com/vgpu-mode: "mig"
+    nvidia.com/mig-profile-preference: "2g.10gb"
+    hami.io/gpu-scheduler-policy: "binpack"
+spec:
+  containers:
+  - name: cuda
+    image: nvidia/cuda:12.4.0-base-ubuntu22.04
+    command: ["sleep", "infinity"]
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+        nvidia.com/gpumem: 9000
+---
+# mig-3g-pod.yaml
 apiVersion: v1
 kind: Pod
 metadata:
@@ -545,29 +556,91 @@ spec:
         nvidia.com/gpumem: 19000  # covered by 3g.20gb (20GB)
 ```
 
-The MIG Mode measurements are performed on a Node with eight A100-SXM4-40GB GPUs, and provisioning the Node and enabling MIG Mode are covered separately in 1.7. [File 8] shows Pods that compose a combination of two `2g.10gb` and one `3g.20gb` MIG Instances on one A100. Since the default Device Scheduling policy `spread` distributes vGPUs across different GPUs, the `binpack` policy gathers the vGPUs of the three Pods on the same GPU, and according to the position selection algorithm, `2g.10gb` is created at positions 0 and 2 and `3g.20gb` at position 4. Whether the three Pods are gathered on the same GPU and the reserved Profiles and positions are checked with each Pod's `hami.io/vgpu-mig-allocations` Annotation, and the created MIG Instances are checked with the `nvidia-smi -L` output inside the Pods.
+The MIG Mode measurements are performed on a Node with eight A100-SXM4-40GB GPUs, and provisioning the Node and enabling MIG Mode are covered separately in 1.7. [File 8] shows Pods that compose a combination of two `2g.10gb` and one `3g.20gb` MIG Instances on one A100. Since the default Device Scheduling policy `spread` distributes vGPUs across different GPUs, the `binpack` policy gathers the vGPUs of the three Pods on the same GPU, and according to the position selection algorithm, `2g.10gb` is created at positions 0 and 2 and `3g.20gb` at position 4. Whether the three Pods are gathered on the same GPU and the reserved Profiles and positions are checked with each Pod's `hami.io/vgpu-mig-allocations` Annotation, and the allocation results are checked with the environment variables injected into the Containers and the `nvidia-smi -L` output inside the Pods.
 
 ```shell {caption="[Shell 5] Checking the Config 8 composition"}
-# Reserved profile and placement per pod: all three on the same GPU
-$ kubectl get pod mig-2g-a mig-2g-b mig-3g -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.hami\.io/vgpu-mig-allocations}{"\n"}{end}'
-mig-2g-a	[{"gpuUUID":"GPU-a8f9e013-12ae-4a95-a82b-6dde923e243a","profile":"2g.10gb","placement":{"start":0,"size":2},"migUUID":"MIG-54cc1df4-8c9e-55db-b029-1c88f71cb77f","gpuInstanceID":3}]
-mig-2g-b	[{"gpuUUID":"GPU-a8f9e013-12ae-4a95-a82b-6dde923e243a","profile":"2g.10gb","placement":{"start":2,"size":2},"migUUID":"MIG-3e6055c5-97f5-552c-a1aa-f0f7ffc78ce7","gpuInstanceID":4}]
-mig-3g	[{"gpuUUID":"GPU-a8f9e013-12ae-4a95-a82b-6dde923e243a","profile":"3g.20gb","placement":{"start":4,"size":4},"migUUID":"MIG-d867d519-626c-5266-bcbb-2cc12a70a327","gpuInstanceID":2}]
+# HAMi annotations recorded on mig-2g-a: 2g.10gb reserved at position 0
+$ kubectl get pod mig-2g-a -o yaml | grep 'hami.io/'
+    hami.io/bind-phase: success
+    hami.io/bind-time: "1797137719"
+    hami.io/gpu-scheduler-policy: binpack
+    hami.io/vgpu-devices-allocated: GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf,NVIDIA,9984,29:;
+    hami.io/vgpu-devices-to-allocate: ;;
+    hami.io/vgpu-mig-allocations: '[{"containerIndex":0,"deviceIndex":0,"gpuUUID":"GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf","profile":"2g.10gb","placement":{"start":0,"size":2},"migUUID":"MIG-3cd522be-e9dd-54a1-ade5-ce6241526d32","gpuInstanceID":3,"computeInstanceID":0}]'
+    hami.io/vgpu-node: ip-10-210-121-24.ap-northeast-2.compute.internal
+    hami.io/vgpu-time: "1797137719"
 
-# MIG device visible inside the 2g.10gb pod
-$ kubectl exec mig-2g-a -- nvidia-smi -L
-GPU 0: NVIDIA A100-SXM4-40GB (UUID: GPU-a8f9e013-12ae-4a95-a82b-6dde923e243a)
-  MIG 2g.10gb     Device  0: (UUID: MIG-54cc1df4-8c9e-55db-b029-1c88f71cb77f)
+# Env injected into mig-2g-a: only the MIG UUID, no CUDA/SM limit variables
+$ kubectl exec mig-2g-a -- env | grep -E 'CUDA_DEVICE|GPU_CORE|NVIDIA_VISIBLE'
+NVIDIA_VISIBLE_DEVICES=MIG-3cd522be-e9dd-54a1-ade5-ce6241526d32
 
-# MIG device visible inside the 3g.20gb pod
-$ kubectl exec mig-3g -- nvidia-smi -L
-GPU 0: NVIDIA A100-SXM4-40GB (UUID: GPU-a8f9e013-12ae-4a95-a82b-6dde923e243a)
-  MIG 3g.20gb     Device  0: (UUID: MIG-d867d519-626c-5266-bcbb-2cc12a70a327)
+# HAMi annotations recorded on mig-2g-b: 2g.10gb reserved at position 2
+$ kubectl get pod mig-2g-b -o yaml | grep 'hami.io/'
+    hami.io/bind-phase: success
+    hami.io/bind-time: "1797137724"
+    hami.io/gpu-scheduler-policy: binpack
+    hami.io/vgpu-devices-allocated: GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf,NVIDIA,9984,29:;
+    hami.io/vgpu-devices-to-allocate: ;;
+    hami.io/vgpu-mig-allocations: '[{"containerIndex":0,"deviceIndex":0,"gpuUUID":"GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf","profile":"2g.10gb","placement":{"start":2,"size":2},"migUUID":"MIG-ef23c69e-e1ae-5533-a3d0-a91694382ff9","gpuInstanceID":4,"computeInstanceID":0}]'
+    hami.io/vgpu-node: ip-10-210-121-24.ap-northeast-2.compute.internal
+    hami.io/vgpu-time: "1797137724"
+
+# Env injected into mig-2g-b: only the MIG UUID, no CUDA/SM limit variables
+$ kubectl exec mig-2g-b -- env | grep -E 'CUDA_DEVICE|GPU_CORE|NVIDIA_VISIBLE'
+NVIDIA_VISIBLE_DEVICES=MIG-ef23c69e-e1ae-5533-a3d0-a91694382ff9
+
+# HAMi annotations recorded on mig-3g: 3g.20gb reserved at position 4
+$ kubectl get pod mig-3g -o yaml | grep 'hami.io/'
+    hami.io/bind-phase: success
+    hami.io/bind-time: "1797137730"
+    hami.io/gpu-scheduler-policy: binpack
+    hami.io/vgpu-devices-allocated: GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf,NVIDIA,20224,43:;
+    hami.io/vgpu-devices-to-allocate: ;;
+    hami.io/vgpu-mig-allocations: '[{"containerIndex":0,"deviceIndex":0,"gpuUUID":"GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf","profile":"3g.20gb","placement":{"start":4,"size":4},"migUUID":"MIG-dd8d3393-51c7-51a1-b99a-1124bf7200a9","gpuInstanceID":2,"computeInstanceID":0}]'
+    hami.io/vgpu-node: ip-10-210-121-24.ap-northeast-2.compute.internal
+    hami.io/vgpu-time: "1797137730"
+
+# Env injected into mig-3g: only the MIG UUID, no CUDA/SM limit variables
+$ kubectl exec mig-3g -- env | grep -E 'CUDA_DEVICE|GPU_CORE|NVIDIA_VISIBLE'
+NVIDIA_VISIBLE_DEVICES=MIG-dd8d3393-51c7-51a1-b99a-1124bf7200a9
+
+# MIG device visible inside the mig-2g-b pod
+$ kubectl exec mig-2g-b -- nvidia-smi -L
+GPU 0: NVIDIA A100-SXM4-40GB (UUID: GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf)
+  MIG 2g.10gb     Device  0: (UUID: MIG-ef23c69e-e1ae-5533-a3d0-a91694382ff9)
 ```
 
-[Shell 5] shows the completed Config 8 composition. The `hami.io/vgpu-mig-allocations` Annotation of all three Pods contains the same `gpuUUID`, confirming they are gathered on the same GPU by the `binpack` policy, and the `start` of `placement` is 0 and 2 for `2g.10gb` and 4 for `3g.20gb` as expected. The `nvidia-smi -L` inside each Pod shows only one MIG Device matching the `migUUID` of the Annotation, confirming that HAMi Device Plugin created the MIG Instance of the reserved Profile and passed it to the Container.
+[Shell 5] shows the completed Config 8 composition per Pod. The Annotations record the same common Annotations as HAMi-core Mode, with `hami.io/vgpu-mig-allocations` holding the MIG reservation added on top. The `hami.io/vgpu-mig-allocations` Annotations of the three Pods all contain the same `gpuUUID`, confirming that the `binpack` policy gathered them on the same GPU, and the `start` of `placement` is 0 and 2 for `2g.10gb` and 4 for `3g.20gb` as expected. The `hami.io/vgpu-devices-allocated` Annotation records the selected Profiles' Memory sizes 9984 and 20224 and Core values 29 and 43 instead of the requested 9000 and 19000.
 
-```yaml {caption="[File 9] mig-config9.yaml (the mig-1g-b Pod differing only in name and the nodeSelector and tolerations are omitted)", linenos=table}
+The only environment variable HAMi Device Plugin injects into the Container is `NVIDIA_VISIBLE_DEVICES`, which carries the UUID of the reserved MIG Instance so that the Container sees only that MIG Device. Although the env query includes the `CUDA_DEVICE` and `GPU_CORE` variables injected in HAMi-core Mode, only `NVIDIA_VISIBLE_DEVICES` is printed, confirming that limit environment variables such as `CUDA_DEVICE_MEMORY_LIMIT` are not injected. Since the limits in MIG Mode are enforced by the Hardware isolation of the MIG Instance rather than by a Library, neither the HAMi-core Library nor the limit environment variables are needed. `nvidia-smi -L` inside the Pod also shows only the single MIG Device matching the UUID of the environment variable.
+
+#### 1.5.4. MIG Instance Reallocation
+
+MIG Instances are not removed immediately when the Pod terminates and remain in the Idle state, and when a MIG Instance of the same size is reserved again at the same position, HAMi Device Plugin reuses the Idle MIG Instance instead of creating a new one. This reduces the overhead of removing and recreating MIG Instances when the same Profile is requested again, and a reused MIG Instance keeps the same MIG UUID. Every 5 seconds, HAMi Device Plugin compares the `hami.io/vgpu-mig-allocations` Annotations of running Pods with the MIG Instances it manages, and switches MIG Instances used by no Pod to the Idle state.
+
+In contrast, HAMi Scheduler calculates MIG Instance positions only from the Annotations of Pods that have not terminated, so it regards the positions occupied by Idle MIG Instances as free space. Therefore a newly reserved position can overlap Idle MIG Instances, and in this case HAMi Device Plugin removes the overlapping MIG Instances in order of least recent use and then creates the new MIG Instance.
+
+```yaml {caption="[File 9] mig-2g-c-pod.yaml, mig-1g-a-pod.yaml, mig-1g-b-pod.yaml", linenos=table}
+# mig-2g-c-pod.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mig-2g-c
+  annotations:
+    nvidia.com/vgpu-mode: "mig"
+    nvidia.com/mig-profile-preference: "2g.10gb"
+    hami.io/gpu-scheduler-policy: "binpack"
+spec:
+  containers:
+  - name: cuda
+    image: nvidia/cuda:12.4.0-base-ubuntu22.04
+    command: ["sleep", "infinity"]
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+        nvidia.com/gpumem: 9000   # covered by 2g.10gb (10GB)
+---
+# mig-1g-a-pod.yaml
 apiVersion: v1
 kind: Pod
 metadata:
@@ -584,37 +657,59 @@ spec:
     resources:
       limits:
         nvidia.com/gpu: 1
-        nvidia.com/gpumem: 4500  # covered by 1g.5gb (5GB)
+        nvidia.com/gpumem: 4500   # covered by 1g.5gb (5GB)
+---
+# mig-1g-b-pod.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mig-1g-b
+  annotations:
+    nvidia.com/vgpu-mode: "mig"
+    nvidia.com/mig-profile-preference: "1g.5gb"
+    hami.io/gpu-scheduler-policy: "binpack"
+spec:
+  containers:
+  - name: cuda
+    image: nvidia/cuda:12.4.0-base-ubuntu22.04
+    command: ["sleep", "infinity"]
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+        nvidia.com/gpumem: 4500
 ```
 
-[File 9] shows the two `1g.5gb` Pods applied after deleting the `mig-2g-b` Pod. The `2g.10gb` Instance of the deleted Pod remains in the Idle state, but HAMi Scheduler regards its position as free space, so when the newly reserved `1g.5gb` positions overlap the Idle Instance, HAMi Device Plugin removes the Idle Instance and then creates two `1g.5gb` Instances. This checks the process in which the composition of the same GPU switches to a combination of one `2g.10gb`, two `1g.5gb`, and one `3g.20gb`, and whether the MIG Instances of the running `mig-2g-a` and `mig-3g` Pods are kept during the switch.
+[File 9] shows one `2g.10gb` Pod and two `1g.5gb` Pods applied after deleting the `mig-2g-a` and `mig-2g-b` Pods. The `2g.10gb` Instances of the two deleted Pods remain in the Idle state at positions 0 and 2. `mig-2g-c`, created first, is reserved at position 0 and checks the case of reusing the Idle Instance remaining at the same position with the same size, and the two `1g.5gb` Pods created next overlap the Idle Instance at position 2 and check the case of reclaiming it and creating new ones.
 
-```shell {caption="[Shell 6] Config 9 transition and Idle MIG Instance reconfiguration"}
-# Replace one 2g.10gb pod with two 1g.5gb pods (Config 8 -> Config 9)
-$ kubectl delete pod mig-2g-b
-$ kubectl apply -f mig-config9.yaml
+```shell {caption="[Shell 6] Reusing and reclaiming Idle MIG Instances"}
+# Replace both 2g.10gb pods with one 2g.10gb pod and two 1g.5gb pods
+$ kubectl delete pod mig-2g-a mig-2g-b
+$ kubectl apply -f mig-2g-c-pod.yaml
+$ kubectl apply -f mig-1g-a-pod.yaml -f mig-1g-b-pod.yaml
 
-# 2g/3g keep their MIG UUIDs; the two 1g.5gb instances fill positions 2 and 3
-$ kubectl get pod mig-2g-a mig-1g-a mig-1g-b mig-3g -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.hami\.io/vgpu-mig-allocations}{"\n"}{end}'
-mig-2g-a	[{..."profile":"2g.10gb","placement":{"start":0,"size":2},"migUUID":"MIG-54cc1df4-8c9e-55db-b029-1c88f71cb77f"...}]
-mig-1g-a	[{..."profile":"1g.5gb","placement":{"start":2,"size":1},"migUUID":"MIG-9fe17aa4-ac1f-5b20-a171-c019d17309e1"...}]
-mig-1g-b	[{..."profile":"1g.5gb","placement":{"start":3,"size":1},"migUUID":"MIG-5fcd3b0c-e844-5e46-a988-4176c1d56926"...}]
-mig-3g	[{..."profile":"3g.20gb","placement":{"start":4,"size":4},"migUUID":"MIG-d867d519-626c-5266-bcbb-2cc12a70a327"...}]
+# mig-2g-c reuses mig-2g-a's instance at position 0; the 1g.5gb pods get new instances at positions 2 and 3
+$ kubectl get pod mig-2g-c mig-1g-a mig-1g-b mig-3g -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.hami\.io/vgpu-mig-allocations}{"\n"}{end}'
+mig-2g-c	[{..."profile":"2g.10gb","placement":{"start":0,"size":2},"migUUID":"MIG-3cd522be-e9dd-54a1-ade5-ce6241526d32"...}]
+mig-1g-a	[{..."profile":"1g.5gb","placement":{"start":2,"size":1},"migUUID":"MIG-ad1e32e6-5873-54cb-909b-430def758b3c"...}]
+mig-1g-b	[{..."profile":"1g.5gb","placement":{"start":3,"size":1},"migUUID":"MIG-3404e76c-fc91-58ed-9149-df781e90f996"...}]
+mig-3g	[{..."profile":"3g.20gb","placement":{"start":4,"size":4},"migUUID":"MIG-dd8d3393-51c7-51a1-b99a-1124bf7200a9"...}]
 
-# MIG instance lifecycle: created -> cached as idle -> reclaimed -> created
-$ kubectl logs -n addon-hami ds/hami-device-plugin -c device-plugin | grep -E 'migmgr.go:(664|739|907)'
-... "created scheduler-reserved MIG allocation" uuid="MIG-54cc1df4...77f" gpu=7 profile="2g.10gb" start=0
-... "created scheduler-reserved MIG allocation" uuid="MIG-3e6055c5...ce7" gpu=7 profile="2g.10gb" start=2
-... "created scheduler-reserved MIG allocation" uuid="MIG-d867d519...327" gpu=7 profile="3g.20gb" start=4
-... "cached released MIG allocation" uuid="MIG-3e6055c5...ce7" gpu=7 profile="2g.10gb" start=2
-... "reclaimed idle MIG allocation under placement pressure" uuid="MIG-3e6055c5...ce7" gpu=7 profile="2g.10gb" start=2
-... "created scheduler-reserved MIG allocation" uuid="MIG-9fe17aa4...9e1" gpu=7 profile="1g.5gb" start=2
-... "created scheduler-reserved MIG allocation" uuid="MIG-5fcd3b0c...926" gpu=7 profile="1g.5gb" start=3
+# MIG instance lifecycle: created -> cached as idle -> reused or reclaimed
+$ kubectl logs -n addon-hami ds/hami-device-plugin -c device-plugin | grep -E 'migmgr.go:(576|664|739|907)'
+... "created scheduler-reserved MIG allocation" uuid="MIG-3cd522be...d32" gpu=5 profile="2g.10gb" start=0
+... "created scheduler-reserved MIG allocation" uuid="MIG-ef23c69e...ff9" gpu=5 profile="2g.10gb" start=2
+... "created scheduler-reserved MIG allocation" uuid="MIG-dd8d3393...0a9" gpu=5 profile="3g.20gb" start=4
+... "cached released MIG allocation" uuid="MIG-3cd522be...d32" gpu=5 profile="2g.10gb" start=0
+... "cached released MIG allocation" uuid="MIG-ef23c69e...ff9" gpu=5 profile="2g.10gb" start=2
+... "reused idle MIG allocation" uuid="MIG-3cd522be...d32" gpu=5 profile="2g.10gb" start=0
+... "reclaimed idle MIG allocation under placement pressure" uuid="MIG-ef23c69e...ff9" gpu=5 profile="2g.10gb" start=2
+... "created scheduler-reserved MIG allocation" uuid="MIG-ad1e32e6...b3c" gpu=5 profile="1g.5gb" start=2
+... "created scheduler-reserved MIG allocation" uuid="MIG-3404e76c...996" gpu=5 profile="1g.5gb" start=3
 ```
 
-[Shell 6] shows the transition to Config 9 by deleting the `mig-2g-b` Pod and applying two `1g.5gb` Pods. The `migUUID` of the retained `mig-2g-a` and `mig-3g` is exactly the same as in Config 8, confirming that the two MIG Instances are kept without recreation, and the two newly applied `1g.5gb` take over positions 2 and 3 where the deleted `2g.10gb` was.
+[Shell 6] shows the result of replacing the two `2g.10gb` Pods with `mig-2g-c` and two `1g.5gb` Pods. The `migUUID` of `mig-2g-c` is identical to the value `mig-2g-a` used in Config 8, confirming that the Idle Instance at position 0 was reused without recreation, and the two `1g.5gb` Instances are created at positions 2 and 3 with new UUIDs. The MIG Instance of the running `mig-3g` is kept intact during the transition.
 
-The Log of HAMi Device Plugin shows this process in three kinds of Records. When `mig-2g-b` is deleted, its `2g.10gb` Instance is not removed immediately but becomes Idle as `cached released MIG allocation`, and then when the `1g.5gb` reservation requires the overlapping position, the Idle Instance is removed as `reclaimed idle MIG allocation under placement pressure` and two `1g.5gb` are created as `created scheduler-reserved MIG allocation`. In this way, Flexible MIG replaces MIG Instances per Workload only at the freed Slice positions, without Cordoning the Node or rebuilding the MIG composition of the whole GPU.
+The Log of HAMi Device Plugin shows this process with four kinds of Records. When the two Pods are deleted, the two `2g.10gb` Instances are not removed immediately and become Idle with `cached released MIG allocation`, and the reservation of `mig-2g-c` matches the size of the Idle Instance at position 0 and reuses it with `reused idle MIG allocation`. In contrast, the Idle Instance at position 2 overlaps the `1g.5gb` reservations and is removed with `reclaimed idle MIG allocation under placement pressure`, and the two `1g.5gb` Instances are created with `created scheduler-reserved MIG allocation`. In this way, Dynamic MIG replaces MIG Instances per Workload only at the vacated Slice positions, without cordoning the Node or recreating the MIG composition of the entire GPU.
 
 ### 1.6. GPU Health Check
 
@@ -626,7 +721,7 @@ Since there is no path that turns a GPU marked `Unhealthy` back to `Healthy`, th
 
 ### 1.7. EKS Karpenter Environment Setup
 
-The MIG Mode Tests in 1.5.2 and 1.5.3 assume a Node with MIG Mode enabled, and provisioning that Node with Karpenter on EKS requires two preparations. One is to let the Node be provisioned even with Pods requesting only vGPU Resources, and the other is to enable the GPU's MIG Mode at Node boot time.
+The MIG Mode Tests in 1.5.3 and 1.5.4 assume a Node with MIG Mode enabled, and provisioning that Node with Karpenter on EKS requires two preparations. One is to let the Node be provisioned even with Pods requesting only vGPU Resources, and the other is to enable the GPU's MIG Mode at Node boot time.
 
 Karpenter provisions a Node by comparing the Resource requests of Pending Pods with the capacity of the Instance Type, but it does not know HAMi's extended Resources such as `nvidia.com/gpumem`, so Node creation does not start only with Pods requesting them (`no instance type has enough resources`).
 
@@ -678,7 +773,7 @@ reboot   system boot  6.12.115-140.210 Mon Nov 23 16:50   still running
 reboot   system boot  6.12.115-140.210 Mon Nov 23 16:49 - 16:50  (00:01)
 ```
 
-[Shell 8] shows a Node to which the userData Script above is applied. The Instance first booted at 16:49 where the user script enabled MIG Mode and rebooted, and it booted again at 16:50 with all 8 GPUs enabled. On this Node, a Pod requesting a MIG Instance is placed immediately without the allocation failure of [Shell 7], allowing the Tests of [Shell 5] and [Shell 6] in 1.5.3 to be performed.
+[Shell 8] shows a Node to which the userData Script above is applied. The Instance first booted at 16:49 where the user script enabled MIG Mode and rebooted, and it booted again at 16:50 with all 8 GPUs enabled. On this Node, a Pod requesting a MIG Instance is placed immediately without the allocation failure of [Shell 7], allowing the Tests of [Shell 5] in 1.5.3 and [Shell 6] in 1.5.4 to be performed.
 
 ## 2. References
 

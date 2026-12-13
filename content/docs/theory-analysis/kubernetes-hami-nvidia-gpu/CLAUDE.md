@@ -6,6 +6,47 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-13 [Shell 5]/[Shell 6] 재실측 — Pod별 Annotation+환경 변수, 재사용/회수 시나리오 보강** (사용자 요청
+  "[Shell 2]처럼 annotation과 env를 파드별로 + mig-2g-b도 표시", "재할당은 2g-a/2g-b 삭제 → 2g-c + 1g-a/1g-b 생성으로",
+  KR/EN 동시, 미커밋): alpha-kr-dev에서 전체 재실측(step6-perpod-config8, step7-perpod-realloc, GPU-a7e8ab2b 기준).
+  [Shell 5] = Pod별 (vgpu-devices-allocated + vgpu-mig-allocations grep, env grep NVIDIA_VISIBLE) 3쌍 + mig-2g-b의
+  nvidia-smi -L. 실측 발견: MIG Mode 주입 env는 NVIDIA_VISIBLE_DEVICES=MIG-<UUID> 하나뿐(CUDA_DEVICE_* 제한 변수 없음 —
+  Hardware 격리라서. 설명 문단에 HAMi-core 대비로 서술), devices-allocated에는 Profile 값 9984/29, 20224/43이 기록(요청
+  9000/19000 대신 — 1.5.2 서술의 실측 증거). [File 9] = mig-2g-c + 1g 2개 (mig-2g-c-pod.yaml manifest 신규).
+  [Shell 6] = 2g-a/2g-b 삭제 → 2g-c 먼저 생성(위치 0 Idle **재사용**, migUUID MIG-3cd522be 유지 = 2g-a의 것,
+  log `reused idle MIG allocation` migmgr.go:576) → 1g 2개 생성(위치 2 Idle **회수** 후 생성, `reclaimed ... under placement
+  pressure`). grep 패턴에 576 추가, caption "Idle MIG Instance 재사용과 회수"로 변경. capture.sh에 env 수집과 mig-2g-c 추가.
+  이어서 사용자 질문("MIG에서는 제한 env 설정 안 되나?")으로 env grep을 [Shell 2]와 같은 광역 패턴
+  (`grep -E 'CUDA_DEVICE|GPU_CORE|NVIDIA_VISIBLE'`)으로 교체 — 블록 자체가 제한 변수의 부재를 보여줌. dumps로 패턴 출력 검증
+  (세 Pod 모두 NVIDIA_VISIBLE_DEVICES 한 줄). MIG Pod에는 vgpu Library Mount도 없음을 pod yaml로 확인(본문에는 "HAMi-core
+  Library와 제한 환경 변수가 모두 필요 없다"로 서술). Annotation도 사용자 요청으로 [Shell 2]와 동일한
+  `grep 'hami.io/'` 전체 필터로 교체(Pod별 8줄 — bind-phase/bind-time/gpu-scheduler-policy/devices-allocated/to-allocate/
+  mig-allocations/node/time, step6 dumps 발췌. last-applied-configuration JSON 줄은 관례대로 발췌에서 제외).
+  설명 문단에 "공통 Annotation 위에 vgpu-mig-allocations 추가" 문장 보강.
+  주의: 재사용을 결정적으로 만들기 위해 2g-c가 Running이 된 후 1g를 생성(동시 생성이면 1g가 위치 0 Idle과 겹칠 수 있음).
+- **2026-12-13 1.5를 요청/할당/재할당 구성으로 재편** (사용자 요청 "할당/재할당 중심 + 재할당은 가능하면 재사용이 핵심",
+  이후 "요청 절은 유지" 정정, KR/EN 동시, 미커밋): 최종 구성 —
+  1.5.2 MIG Instance 요청 = [File 7] + 요청 의미/gpucores/preference/vgpu-mode 문단 (기존 유지).
+  1.5.3 MIG Instance 할당 = Profile/위치 선택 문단 3개(구 "MIG Profile, 위치 선택" 제목 삭제, 말미 bridge 문장은 [Figure 4]
+  1단계와 중복이라 제거) + [Figure 4] 할당 4단계(4단계의 Idle 재사용 문장은 재할당 절로 이동) + [File 8]/[Shell 5] Config 8 실측.
+  1.5.4 MIG Instance 재할당 = Idle 수명 주기 문단을 2분할 재서술(① 재사용 핵심 — Idle 보존, 같은 위치·크기 재예약 시 재사용,
+  UUID 유지, 5초 reconciler ② 회수 — Scheduler는 Idle 위치를 빈 공간으로 간주, 겹치면 LRU 순 제거) + [File 9]/[Shell 6] 전환 실측.
+  1.7 상호참조 2곳 갱신("1.5.3과 1.5.4의", "[Shell 5]는 1.5.3, [Shell 6]은 1.5.4").
+- **2026-12-13 [File 8]/[File 9]를 Pod별 파일로 분리 표기** (사용자 요청 "[File 5]와 같이 파일 주석 분류 + 이름 변경 + mig-2g-b도
+  표시 + nodeSelector/taint 생략", KR/EN 동시, 미커밋): manifests/mig의 mig-config8.yaml, mig-config9.yaml을
+  mig-2g-a/b-pod.yaml, mig-3g-pod.yaml, mig-1g-a/b-pod.yaml 5개로 분할(재현 파일에는 nodeSelector, tolerations 유지).
+  본문 [File 8]은 세 Pod 전부를 `# <파일명>` 주석으로 구분해 표시하고 nodeSelector, tolerations 제거, 첫 Pod에만
+  Annotation 영문 주석(vgpu-mode/preference/binpack) + gpumem 수용 Profile 주석. [File 9]도 두 Pod 표시로 동일 적용.
+  [Shell 6]의 apply 명령을 `-f mig-1g-a-pod.yaml -f mig-1g-b-pod.yaml`로 갱신(해당 명령은 출력 없음 — 출력 변조 아님).
+- **2026-12-13 1.5를 요청/선택/할당 3단계로 재구성** (사용자와 구성 논의 후 "MIG Instance 요청"안 확정, KR/EN 동시, 미커밋):
+  1.5.2 MIG Instance 요청([File 7] + 신규 요청 의미 문장 — gpu 2 이상 = 다수 Instance, gpumem은 vGPU 단위 → vGPU마다 Profile
+  선택 + 기존 gpucores/preference/vgpu-mode 문단) / 1.5.3 MIG Profile, 위치 선택(최소 수용 Profile 로직, Slice 위치 제약,
+  선택 알고리즘 + vgpu-mig-allocations 기록 bridge 문장 + [File 8]/[Shell 5] Config 8 실측 이동) / 1.5.4 MIG Instance 할당
+  ([Figure 4] 단계 — 1단계의 "[File 7]과 같이" 제거, Idle 수명 주기, [File 9]/[Shell 6]). 각 절이 이론+실측 쌍이 되어 1.4와
+  대칭. 1.7 상호참조 "1.5.3과 1.5.4의"로 갱신.
+- **2026-12-13 1.5.1 이력 문단 제거** (사용자 요청, KR/EN 동시, 미커밋): Dynamic MIG v2.5.0 도입/knownMigGeometries/
+  v2.10.0 Flexible MIG 이력 문단 삭제. MIG Manager·mig-parted 병행 불가 문장만 비교 문단 끝으로 이동(운영 경고라 유지).
+  1.5.3의 고립된 "Flexible MIG" 용어는 "Dynamic MIG"로 교체. 1.5 도입의 Dynamic MIG도 bold 처리(사용자 요청, 같은 날).
 - **2026-12-12 1.5 도입의 Test 환경 문단 제거** (사용자 요청, KR/EN 동시, 미커밋): EKS p4d/Node Group Label/
   migProfileAllowlist 기본값 나열 문단 삭제. 1.5.2의 [File 8] 설명 첫머리에 "실측은 A100-SXM4-40GB 8장 Node에서 수행,
   프로비저닝·MIG 활성화는 1.7" 한 문장만 유지. A100 40GB allowlist 5종 나열은 본문에서 빠짐(placement 문단이 Profile별
@@ -445,10 +486,12 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
   모두 머지·sync됨. warmup Pod 없이 config8만 적용 → 자동 프로비저닝 → 자동 MIG 활성화(reboot) → 할당 성공까지 확인. 본문 [Shell 6~9] 모두 실측 반영.
 - 재현 절차 (warmup 불필요, 최종):
   1. `export KUBE_CONTEXT=<alpha-kr-dev context>`
-  2. `kubectl apply -f manifests/mig/mig-config8.yaml` — NodeOverlay로 Karpenter가 p4d 자동 프로비저닝. 노드는 user script MIG enable+reboot로
+  2. `kubectl apply -f manifests/mig/mig-2g-a-pod.yaml -f manifests/mig/mig-2g-b-pod.yaml -f manifests/mig/mig-3g-pod.yaml` — NodeOverlay로 Karpenter가 p4d 자동 프로비저닝. 노드는 user script MIG enable+reboot로
      부팅이 평소보다 길다(최초 부팅→reboot→재부팅, ~5분). 고가 인스턴스 — Test 후 회수 확인.
   3. 세 Pod Running 후 `manifests/mig/capture.sh step3-config8` (또는 새 step 이름)
-  4. `kubectl delete pod mig-2g-b` → 5초 reconciler 주기 후 `kubectl apply -f manifests/mig/mig-config9.yaml`
+  4. `kubectl delete pod mig-2g-a mig-2g-b` → 15초 대기(5초 reconciler 주기로 Idle 전환) →
+     `kubectl apply -f manifests/mig/mig-2g-c-pod.yaml` → **2g-c Running 확인 후** `kubectl apply -f manifests/mig/mig-1g-a-pod.yaml -f manifests/mig/mig-1g-b-pod.yaml`
+     (순서 중요 — 2g-c가 위치 0 Idle을 재사용한 뒤 1g가 위치 2 Idle을 회수해야 재사용/회수가 모두 재현됨)
   5. `manifests/mig/capture.sh step4-config9`
   6. 정리: 모든 mig Pod delete, Karpenter 노드 회수 확인, dumps 커밋
 - 검증된 사실: ① NodeOverlay(node_overlay_capacity)로 gpumem만 요청하는 Pod으로 프로비저닝됨 ② userData mig_reboot로 부팅 시 MIG Mode 자동 Enabled
@@ -460,10 +503,11 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 - `index.md`, `index.en.md` — 문서 본문 (둘 다 draft).
 - `manifests/hami-core/` — HAMi-core Mode(1.4) 재현: hami-core-isolation-test, hami-core-priority-high/low, matmul-rate.py, hami-wholegpu-test(본문 외 보관).
 - `dumps/hami-core/` — 2026-12-12 L4 재실측 수집(step1 주입, step2 Memory, step3 SM Metric, step4 priority 배치, step5 Blocking).
-- `manifests/mig/` — MIG Mode(1.4) 재현: `mig-config8.yaml`(2g ×2 + 3g), `mig-config9.yaml`(1g ×2), `capture.sh`(단계별 Log·상태 수집, `KUBE_CONTEXT` 필요), `nodeoverlay.yaml`([File 12] 사본 — 실제 적용은 env-charts 경유).
+- `manifests/mig/` — MIG Mode(1.5) 재현: `mig-2g-a/b-pod.yaml`, `mig-3g-pod.yaml`(Config 8 조합), `mig-2g-c-pod.yaml`(재사용), `mig-1g-a/b-pod.yaml`(회수), `capture.sh`(env 수집 포함)(단계별 Log·상태 수집, `KUBE_CONTEXT` 필요), `nodeoverlay.yaml`([File 12] 사본 — 실제 적용은 env-charts 경유).
   (초기 warmup/gpu-admin manifest는 NodeOverlay·userData 자동화로 불필요해져 삭제)
 - `dumps/mig/<step>/` — 단계별 수집 결과. step0-provision(Karpenter gpumem 거부), step1-mig-enable-pending(Ampere MIG pending 실측),
-  step2-mig-enable-fix(수동 reset 거부·reboot 진단), step3-config8·step4-config9(MIG Instance 생성/전환), step5-automated(end-to-end 자동화).
+  step2-mig-enable-fix(수동 reset 거부·reboot 진단), step3-config8·step4-config9(MIG Instance 생성/전환), step5-automated(end-to-end 자동화),
+  step6-perpod-config8·step7-perpod-realloc(2026-12-13 Pod별 annotation/env 재실측, 재사용/회수 시나리오 — 본문 [Shell 5]/[Shell 6]의 현재 출처).
 - `images/` — Figure 4종, 모두 Claude SVG 초안(사용자 pptx 재작도 가능, SVG 소스 미보관). 2026-11-22 3종 교체,
   2026-12-09 hami-nvidia-library-delivery.png 추가.
 

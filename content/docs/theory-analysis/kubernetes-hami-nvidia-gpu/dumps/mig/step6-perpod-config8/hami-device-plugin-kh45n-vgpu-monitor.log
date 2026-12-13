@@ -1,0 +1,130 @@
+I1213 04:55:03.238823   38059 flags.go:27] FLAG: --add_dir_header="false"
+I1213 04:55:03.238871   38059 flags.go:27] FLAG: --alsologtostderr="false"
+I1213 04:55:03.238874   38059 flags.go:27] FLAG: --alsologtostderrthreshold="0"
+I1213 04:55:03.238876   38059 flags.go:27] FLAG: --legacy_stderr_threshold_behavior="true"
+I1213 04:55:03.238879   38059 flags.go:27] FLAG: --log_backtrace_at=":0"
+I1213 04:55:03.238883   38059 flags.go:27] FLAG: --log_dir=""
+I1213 04:55:03.238885   38059 flags.go:27] FLAG: --log_file=""
+I1213 04:55:03.238892   38059 flags.go:27] FLAG: --log_file_max_size="1800"
+I1213 04:55:03.238894   38059 flags.go:27] FLAG: --logtostderr="true"
+I1213 04:55:03.238896   38059 flags.go:27] FLAG: --one_output="false"
+I1213 04:55:03.238898   38059 flags.go:27] FLAG: --skip_headers="false"
+I1213 04:55:03.238900   38059 flags.go:27] FLAG: --skip_log_headers="false"
+I1213 04:55:03.238902   38059 flags.go:27] FLAG: --stderrthreshold="2"
+I1213 04:55:03.238904   38059 flags.go:27] FLAG: --v="4"
+I1213 04:55:03.238906   38059 flags.go:27] FLAG: --vmodule=""
+I1213 04:55:03.238908   38059 flags.go:27] FLAG: --metrics-bind-address=":9394"
+I1213 04:55:03.238911   38059 flags.go:27] FLAG: --legacy-metrics="false"
+I1213 04:55:03.238915   38059 flags.go:27] FLAG: --help="false"
+W1213 04:55:03.238948   38059 client_config.go:683] Neither --kubeconfig nor --master was specified.  Using the inClusterConfig.  This might not work.
+I1213 04:55:03.239081   38059 envvar.go:195] "Feature gate default state" feature="InOrderInformersBatchProcess" enabled=true
+I1213 04:55:03.239091   38059 envvar.go:195] "Feature gate default state" feature="AtomicFIFO" enabled=true
+I1213 04:55:03.239096   38059 envvar.go:195] "Feature gate default state" feature="InformerResourceVersion" enabled=true
+I1213 04:55:03.239101   38059 envvar.go:195] "Feature gate default state" feature="ClientsAllowCBOR" enabled=false
+I1213 04:55:03.239105   38059 envvar.go:195] "Feature gate default state" feature="UnlockWhileProcessingFIFO" enabled=true
+I1213 04:55:03.239109   38059 envvar.go:195] "Feature gate default state" feature="ClientsAllowTLSCacheGC" enabled=true
+I1213 04:55:03.239113   38059 envvar.go:195] "Feature gate default state" feature="InOrderInformers" enabled=true
+I1213 04:55:03.239117   38059 envvar.go:195] "Feature gate default state" feature="WatchListClient" enabled=true
+I1213 04:55:03.239127   38059 envvar.go:195] "Feature gate default state" feature="ClientsAllowCARotation" enabled=true
+I1213 04:55:03.239136   38059 envvar.go:195] "Feature gate default state" feature="ClientsPreferCBOR" enabled=false
+I1213 04:55:03.239613   38059 reflector.go:425] "Starting reflector" type="*v1.Pod" resyncPeriod="5m0s" reflector="pkg/mod/k8s.io/client-go@v0.37.2/tools/cache/reflector.go:343"
+I1213 04:55:03.239624   38059 reflector.go:472] "Listing and watching" type="*v1.Pod" reflector="pkg/mod/k8s.io/client-go@v0.37.2/tools/cache/reflector.go:343"
+I1213 04:55:03.258334   38059 reflector.go:1080] "Exiting watch because received the bookmark that marks the end of initial events stream" reflector="pkg/mod/k8s.io/client-go@v0.37.2/tools/cache/reflector.go:343" totalItems=8 duration="18.609495ms"
+I1213 04:55:03.258379   38059 reflector.go:507] "Caches populated" type="*v1.Pod" reflector="pkg/mod/k8s.io/client-go@v0.37.2/tools/cache/reflector.go:343"
+I1213 04:55:03.339594   38059 cudevshr.go:475] Pod informer started successfully
+I1213 04:55:03.339639   38059 lock.go:50] MIG apply lock directory already exists
+I1213 04:55:03.339762   38059 main.go:168] Initializing metrics for vGPUmonitor
+I1213 04:55:03.339769   38059 feedback.go:146] Starting watchAndFeedback
+I1213 04:55:14.940194   38059 metrics.go:255] Starting to collect metrics for vGPUMonitor
+I1213 04:55:14.946349   38059 metrics.go:426] GPU utilization metrics not supported for device 0, skipping
+I1213 04:55:14.954693   38059 metrics.go:426] GPU utilization metrics not supported for device 1, skipping
+I1213 04:55:14.962956   38059 metrics.go:426] GPU utilization metrics not supported for device 2, skipping
+I1213 04:55:14.971489   38059 metrics.go:426] GPU utilization metrics not supported for device 3, skipping
+I1213 04:55:14.979899   38059 metrics.go:426] GPU utilization metrics not supported for device 4, skipping
+I1213 04:55:14.988224   38059 metrics.go:426] GPU utilization metrics not supported for device 5, skipping
+I1213 04:55:14.996498   38059 metrics.go:426] GPU utilization metrics not supported for device 6, skipping
+I1213 04:55:15.006699   38059 metrics.go:426] GPU utilization metrics not supported for device 7, skipping
+I1213 04:55:15.009322   38059 metrics.go:576] Finished collecting metrics for 0 pods
+I1213 04:55:15.009334   38059 metrics.go:291] Finished collecting metrics for vGPUMonitor
+I1213 04:55:19.268788   38059 metrics.go:255] Starting to collect metrics for vGPUMonitor
+I1213 04:55:19.268990   38059 metrics.go:426] GPU utilization metrics not supported for device 0, skipping
+I1213 04:55:19.271559   38059 metrics.go:426] GPU utilization metrics not supported for device 1, skipping
+I1213 04:55:19.274058   38059 metrics.go:426] GPU utilization metrics not supported for device 2, skipping
+I1213 04:55:19.276561   38059 metrics.go:426] GPU utilization metrics not supported for device 3, skipping
+I1213 04:55:19.279144   38059 metrics.go:426] GPU utilization metrics not supported for device 4, skipping
+I1213 04:55:19.281719   38059 metrics.go:426] GPU utilization metrics not supported for device 5, skipping
+I1213 04:55:19.284196   38059 metrics.go:426] GPU utilization metrics not supported for device 6, skipping
+I1213 04:55:19.286665   38059 metrics.go:426] GPU utilization metrics not supported for device 7, skipping
+I1213 04:55:19.290667   38059 metrics.go:576] Finished collecting metrics for 0 pods
+I1213 04:55:19.290681   38059 metrics.go:291] Finished collecting metrics for vGPUMonitor
+I1213 04:55:23.363620   38059 wholegpu.go:453] wholegpu: synthesized whole-GPU usage for 169a41b8-e28c-40a0-9252-95cdd621bb6f_cuda (1 device(s))
+I1213 04:55:28.386615   38059 wholegpu.go:453] wholegpu: synthesized whole-GPU usage for 65e6dfe7-3e08-42f1-a464-1d1ab3d5ed58_cuda (1 device(s))
+I1213 04:55:33.367771   38059 wholegpu.go:453] wholegpu: synthesized whole-GPU usage for c5101e6b-ef45-45a7-9dd8-7e2c027aed31_cuda (1 device(s))
+I1213 04:55:34.269748   38059 metrics.go:255] Starting to collect metrics for vGPUMonitor
+I1213 04:55:34.269947   38059 metrics.go:426] GPU utilization metrics not supported for device 0, skipping
+I1213 04:55:34.272608   38059 metrics.go:426] GPU utilization metrics not supported for device 1, skipping
+I1213 04:55:34.275103   38059 metrics.go:426] GPU utilization metrics not supported for device 2, skipping
+I1213 04:55:34.278196   38059 metrics.go:426] GPU utilization metrics not supported for device 3, skipping
+I1213 04:55:34.280839   38059 metrics.go:426] GPU utilization metrics not supported for device 4, skipping
+I1213 04:55:34.283448   38059 metrics.go:426] GPU utilization metrics not supported for device 5, skipping
+I1213 04:55:34.285917   38059 metrics.go:426] GPU utilization metrics not supported for device 6, skipping
+I1213 04:55:34.288458   38059 metrics.go:426] GPU utilization metrics not supported for device 7, skipping
+W1213 04:55:34.301132   38059 wholegpu_dcgm.go:137] wholegpu: dcgm embedded init failed, will retry in 30s: libdcgm.so.4 not found or could not be loaded: libdcgm.so.4: cannot open shared object file: No such file or directory; go-dcgm requires DCGM 4
+I1213 04:55:34.314558   38059 metrics.go:576] Finished collecting metrics for 3 pods
+I1213 04:55:34.314633   38059 metrics.go:291] Finished collecting metrics for vGPUMonitor
+I1213 04:55:44.941084   38059 metrics.go:255] Starting to collect metrics for vGPUMonitor
+I1213 04:55:44.941321   38059 metrics.go:426] GPU utilization metrics not supported for device 0, skipping
+I1213 04:55:44.943976   38059 metrics.go:426] GPU utilization metrics not supported for device 1, skipping
+I1213 04:55:44.946558   38059 metrics.go:426] GPU utilization metrics not supported for device 2, skipping
+I1213 04:55:44.949083   38059 metrics.go:426] GPU utilization metrics not supported for device 3, skipping
+I1213 04:55:44.951723   38059 metrics.go:426] GPU utilization metrics not supported for device 4, skipping
+I1213 04:55:44.954377   38059 metrics.go:426] GPU utilization metrics not supported for device 5, skipping
+I1213 04:55:44.956924   38059 metrics.go:426] GPU utilization metrics not supported for device 6, skipping
+I1213 04:55:44.959498   38059 metrics.go:426] GPU utilization metrics not supported for device 7, skipping
+I1213 04:55:44.983299   38059 metrics.go:576] Finished collecting metrics for 3 pods
+I1213 04:55:44.983405   38059 metrics.go:291] Finished collecting metrics for vGPUMonitor
+I1213 04:55:49.268944   38059 metrics.go:255] Starting to collect metrics for vGPUMonitor
+I1213 04:55:49.269125   38059 metrics.go:426] GPU utilization metrics not supported for device 0, skipping
+I1213 04:55:49.271654   38059 metrics.go:426] GPU utilization metrics not supported for device 1, skipping
+I1213 04:55:49.275656   38059 metrics.go:426] GPU utilization metrics not supported for device 2, skipping
+I1213 04:55:49.278081   38059 metrics.go:426] GPU utilization metrics not supported for device 3, skipping
+I1213 04:55:49.280599   38059 metrics.go:426] GPU utilization metrics not supported for device 4, skipping
+I1213 04:55:49.283084   38059 metrics.go:426] GPU utilization metrics not supported for device 5, skipping
+I1213 04:55:49.285512   38059 metrics.go:426] GPU utilization metrics not supported for device 6, skipping
+I1213 04:55:49.288338   38059 metrics.go:426] GPU utilization metrics not supported for device 7, skipping
+I1213 04:55:49.309946   38059 metrics.go:576] Finished collecting metrics for 3 pods
+I1213 04:55:49.310025   38059 metrics.go:291] Finished collecting metrics for vGPUMonitor
+I1213 04:56:04.268752   38059 metrics.go:255] Starting to collect metrics for vGPUMonitor
+I1213 04:56:04.268942   38059 metrics.go:426] GPU utilization metrics not supported for device 0, skipping
+I1213 04:56:04.271502   38059 metrics.go:426] GPU utilization metrics not supported for device 1, skipping
+I1213 04:56:04.275033   38059 metrics.go:426] GPU utilization metrics not supported for device 2, skipping
+I1213 04:56:04.277730   38059 metrics.go:426] GPU utilization metrics not supported for device 3, skipping
+I1213 04:56:04.280294   38059 metrics.go:426] GPU utilization metrics not supported for device 4, skipping
+I1213 04:56:04.282859   38059 metrics.go:426] GPU utilization metrics not supported for device 5, skipping
+I1213 04:56:04.285339   38059 metrics.go:426] GPU utilization metrics not supported for device 6, skipping
+I1213 04:56:04.287857   38059 metrics.go:426] GPU utilization metrics not supported for device 7, skipping
+W1213 04:56:04.305723   38059 wholegpu_dcgm.go:137] wholegpu: dcgm embedded init failed, will retry in 30s: libdcgm.so.4 not found or could not be loaded: libdcgm.so.4: cannot open shared object file: No such file or directory; go-dcgm requires DCGM 4
+I1213 04:56:04.312492   38059 metrics.go:576] Finished collecting metrics for 3 pods
+I1213 04:56:04.312565   38059 metrics.go:291] Finished collecting metrics for vGPUMonitor
+I1213 04:56:14.940968   38059 metrics.go:255] Starting to collect metrics for vGPUMonitor
+I1213 04:56:14.941187   38059 metrics.go:426] GPU utilization metrics not supported for device 0, skipping
+I1213 04:56:14.943909   38059 metrics.go:426] GPU utilization metrics not supported for device 1, skipping
+I1213 04:56:14.946507   38059 metrics.go:426] GPU utilization metrics not supported for device 2, skipping
+I1213 04:56:14.949043   38059 metrics.go:426] GPU utilization metrics not supported for device 3, skipping
+I1213 04:56:14.951664   38059 metrics.go:426] GPU utilization metrics not supported for device 4, skipping
+I1213 04:56:14.954243   38059 metrics.go:426] GPU utilization metrics not supported for device 5, skipping
+I1213 04:56:14.957257   38059 metrics.go:426] GPU utilization metrics not supported for device 6, skipping
+I1213 04:56:14.959698   38059 metrics.go:426] GPU utilization metrics not supported for device 7, skipping
+I1213 04:56:14.982721   38059 metrics.go:576] Finished collecting metrics for 3 pods
+I1213 04:56:14.982796   38059 metrics.go:291] Finished collecting metrics for vGPUMonitor
+I1213 04:56:19.269281   38059 metrics.go:255] Starting to collect metrics for vGPUMonitor
+I1213 04:56:19.269509   38059 metrics.go:426] GPU utilization metrics not supported for device 0, skipping
+I1213 04:56:19.272129   38059 metrics.go:426] GPU utilization metrics not supported for device 1, skipping
+I1213 04:56:19.274688   38059 metrics.go:426] GPU utilization metrics not supported for device 2, skipping
+I1213 04:56:19.277752   38059 metrics.go:426] GPU utilization metrics not supported for device 3, skipping
+I1213 04:56:19.280391   38059 metrics.go:426] GPU utilization metrics not supported for device 4, skipping
+I1213 04:56:19.282954   38059 metrics.go:426] GPU utilization metrics not supported for device 5, skipping
+I1213 04:56:19.285496   38059 metrics.go:426] GPU utilization metrics not supported for device 6, skipping
+I1213 04:56:19.287966   38059 metrics.go:426] GPU utilization metrics not supported for device 7, skipping
+I1213 04:56:19.311143   38059 metrics.go:576] Finished collecting metrics for 3 pods
+I1213 04:56:19.311233   38059 metrics.go:291] Finished collecting metrics for vGPUMonitor

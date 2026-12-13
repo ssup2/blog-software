@@ -12,7 +12,7 @@ set -euo pipefail
 STEP=${1:?usage: ./capture.sh <step-label>}
 CTX=${KUBE_CONTEXT:?"KUBE_CONTEXT 환경 변수에 kubectl context 이름을 지정하세요"}
 NS=addon-hami
-TEST_PODS="mig-2g-a mig-2g-b mig-3g mig-1g-a mig-1g-b"
+TEST_PODS="mig-2g-a mig-2g-b mig-2g-c mig-3g mig-1g-a mig-1g-b"
 
 DIR="$(cd "$(dirname "$0")/../.." && pwd)/dumps/mig/${STEP}"
 mkdir -p "$DIR"
@@ -41,6 +41,7 @@ for tp in $TEST_PODS; do
   $K get pod "$tp" -o yaml > "$DIR/pod-${tp}.yaml" 2>/dev/null || continue
   $K exec "$tp" -- nvidia-smi -L > "$DIR/nvidia-smi-L-${tp}.txt" 2>&1 || true
   $K exec "$tp" -- nvidia-smi    > "$DIR/nvidia-smi-${tp}.txt"   2>&1 || true
+  $K exec "$tp" -- env           > "$DIR/env-${tp}.txt"          2>&1 || true
 done
 
 echo "# done"

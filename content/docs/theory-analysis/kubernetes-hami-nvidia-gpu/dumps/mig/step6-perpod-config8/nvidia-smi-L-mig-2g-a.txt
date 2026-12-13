@@ -1,0 +1,2 @@
+GPU 0: NVIDIA A100-SXM4-40GB (UUID: GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf)
+  MIG 2g.10gb     Device  0: (UUID: MIG-3cd522be-e9dd-54a1-ade5-ce6241526d32)
