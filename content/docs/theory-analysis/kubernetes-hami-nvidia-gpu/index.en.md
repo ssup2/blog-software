@@ -82,13 +82,16 @@ Setting `deviceMemoryScaling` above 1 enables over-allocation, allocating more M
 
 [Table 3] shows the vGPU settings that adjust Pod requests. The settings in [Table 3] are unrelated to the `Allocate()` response of HAMi Device Plugin and are applied when the Mutating Webhook changes the Pod spec at Pod creation or when HAMi Scheduler calculates the requested amount during Scheduling. If `runtimeClassName` is empty, Kubernetes' Default RuntimeClass is used.
 
-```yaml {caption="[File 2] Node Annotation reflecting the vGPU settings", linenos=table}
+```yaml {caption="[File 2] Node Annotation and Allocatable reflecting the vGPU settings", linenos=table}
 apiVersion: v1
 kind: Node
 metadata:
   name: ip-10-210-73-17.ap-northeast-2.compute.internal
   annotations:
     hami.io/node-nvidia-register: '[{"id":"GPU-52223a4f-...","index":1,"count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true},{"id":"GPU-d56f5ef1-...","index":2,"count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true},{"id":"GPU-38aef058-...","index":3,"count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true},{"id":"GPU-255b015d-...","count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true}]'
+status:
+  allocatable:
+    nvidia.com/gpu: "40"  # 4 GPUs x deviceSplitCount 10
 ```
 
 {{< table caption="[Table 4] Node Register Annotation values for NVIDIA GPU" >}}
@@ -106,6 +109,8 @@ metadata:
 {{< /table >}}
 
 [File 2] shows the `hami.io/node-nvidia-register` Annotation that HAMi Device Plugin periodically records on GPU Nodes, and each GPU entry records values reflecting the settings in [Table 2] as shown in [Table 4]. As with the last GPU, `index` and `numa` are omitted from the JSON when they are `0`. Since `devmem` is the physical Memory size reported by the Driver, `23034` MiB, slightly smaller than the labeled capacity, is recorded for the 24GB L4.
+
+The Node's Allocatable registers only `nvidia.com/gpu`, the number of vGPUs, as `40`, four physical GPUs × `deviceSplitCount`. `nvidia.com/gpumem` and `nvidia.com/gpucores` are not registered in the Allocatable, and HAMi Scheduler manages their available capacity based on the `devmem` and `devcore` values of the `hami.io/node-nvidia-register` Annotation.
 
 ### 1.2. Library Delivery
 
@@ -306,6 +311,7 @@ while time.time() < end:
 
 # Port-forward to the vgpu-monitor metrics port
 $ kubectl -n addon-hami port-forward pod/hami-device-plugin-rbsr7 19394:9394 &
+
 # Sample the per-vGPU utilization metric three times
 $ for i in 1 2 3; do
     curl -s http://127.0.0.1:19394/metrics | grep -v "^#" | grep -i "utilization.*hami-core-pod" | head -4
@@ -725,29 +731,40 @@ The Log of HAMi Device Plugin shows this process with four kinds of Records. Whe
 
 ### 1.6. GPU Health Check
 
-#### 1.6.1. GPU Failure Detection
+```yaml {caption="[File 10] Example Node Annotation and Allocatable reflecting a failed GPU (fields other than health are omitted)", linenos=table}
+apiVersion: v1
+kind: Node
+metadata:
+  annotations:
+    hami.io/node-nvidia-register: '[{"id":"GPU-52223a4f-...","health":true},{"id":"GPU-d56f5ef1-...","health":false},{"id":"GPU-38aef058-...","health":true},{"id":"GPU-255b015d-...","health":true}]'
+status:
+  allocatable:
+    nvidia.com/gpu: "30"  # vGPUs of the unhealthy GPU are excluded (40 -> 30)
+```
+
+The result of GPU Health Check is reflected in two places. A Node in the normal state has `health` of all GPUs as `true` and `nvidia.com/gpu` of `40` in the Allocatable as in [File 2], but when one GPU is decided as failed, it changes as in [File 10]. The per-GPU state is recorded as the per-GPU `health` field in the `hami.io/node-nvidia-register` Annotation, where only the failed GPU turns `false`, and HAMi Scheduler reads this field to exclude the GPU from selection.
+
+To kubelet, the vGPUs created from the failed GPU are reported as Unhealthy Devices and excluded from the Node's Allocatable. Since the per-Device state cannot be queried from outside, it appears in the Allocatable only as the `nvidia.com/gpu` count dropping from `40` to `30`.
+
+#### 1.6.1. Unhealthy Decision
 
 HAMi Device Plugin inherits the Health Check implementation of NVIDIA Device Plugin and detects GPU failures. The basis of the detection is the **Xid**, an error number that the NVIDIA Driver leaves when it detects an error on the GPU, and the cause of each error, such as an invalid Memory access or a GPU falling off the bus, is defined per number. HAMi Device Plugin subscribes to NVML Events to receive Xid occurrences, and when a Critical Error Event meaning a GPU failure occurs, it marks the GPU as `Unhealthy` to block new allocations. It also subscribes to ECC Events but does not use them for the `Unhealthy` decision.
+
+When the Event subscription itself fails, it behaves conservatively. A GPU whose NVML Event registration fails is marked `Unhealthy` from the start because there is no way to detect its failures. Since waiting for Events takes place on one Event Set shared by all GPUs of the Node, when the waiting itself fails, the failures of no GPU can be detected anymore, and all GPUs of the Node are marked `Unhealthy`.
 
 Not every Xid means a failure of the GPU itself. Some numbers are caused by the App's own fault, such as accessing a Memory address that is not allowed, so Xids `13` (Graphics Engine Exception), `31` (GPU Memory Page Fault), `43` (GPU Stopped Processing), `45` (Preemptive Cleanup), `68` (Video Processor Exception), and `109` (Context Switch Timeout) are considered Application errors and are ignored by default. This prevents a healthy GPU from being marked `Unhealthy` because of an App bug.
 
 The Xids to ignore can be adjusted with environment variables. The `DP_DISABLE_HEALTHCHECKS` environment variable specifies additional Xids to ignore or disables the entire Health Check with `all`, and the `DP_ENABLE_HEALTHCHECKS` environment variable re-enables ignored Xids. Both environment variables can be specified through Helm's `devicePlugin.extraEnvs`.
 
-When the Event subscription itself fails, it behaves conservatively. A GPU whose NVML Event registration fails is marked `Unhealthy` from the start because there is no way to detect its failures, and if waiting for Events itself fails, all GPUs are marked `Unhealthy`.
-
-#### 1.6.2. Handling the Unhealthy State
-
-The `Unhealthy` mark is reflected in two places. To kubelet, the vGPUs created from the GPU are reported as Unhealthy Devices and excluded from the Node's Allocatable, and in the `hami.io/node-nvidia-register` Annotation, the GPU's `health` field is recorded as `false`, which also excludes the GPU from HAMi Scheduler's GPU selection.
+#### 1.6.2. Unhealthy Recovery
 
 No path is implemented that turns a GPU marked `Unhealthy` back to `Healthy`. Therefore, even after the GPU recovers, the HAMi Device Plugin Pod must be restarted to use the GPU again. Also, Health Check only blocks new allocations of the GPU and does not terminate Pods already using it or move them to another Node.
 
 ### 1.7. EKS Karpenter Environment Setup
 
-#### 1.7.1. Using NodeOverlay
-
 Karpenter provisions a Node by comparing the Resource requests of Pending Pods with the capacity of the Instance Type, but it does not know HAMi's extended Resources such as `nvidia.com/gpumem`, so Node creation does not start only with Pods requesting them.
 
-```yaml {caption="[File 10] Karpenter NodeOverlay for provisioning with vGPU Resources", linenos=table}
+```yaml {caption="[File 11] Karpenter NodeOverlay for provisioning with vGPU Resources", linenos=table}
 apiVersion: karpenter.sh/v1alpha1
 kind: NodeOverlay
 metadata:
@@ -762,13 +779,13 @@ spec:
     - p4d.24xlarge
 ```
 
-Karpenter's **NodeOverlay** is a feature that overlays attributes such as price or Resource capacity on the Instance Type information used for the Scheduling simulation, and it applies only to the Instance Types selected by `requirements`. It can be used to add extended Resources that Karpenter does not know to the capacity of an Instance Type, and [File 10] shows an example that solves the problem with it. It injects `nvidia.com/gpumem` worth 8 A100 40GB GPUs (40960 × 8 = `327680`) into the capacity of the p4d.24xlarge Instance Type, so that the Scheduling simulation accepts vGPU Resource requests and provisions the Node. The overlaid capacity is used only for the Scheduling simulation and is unrelated to the actual Node's Allocatable.
+Karpenter's **NodeOverlay** is a feature that overlays attributes such as price or Resource capacity on the Instance Type information used for the Scheduling simulation, and [File 11] shows an example that solves the problem with it. It injects `nvidia.com/gpumem` worth 8 A100 40GB GPUs (40960 × 8 = `327680`) into the capacity of the p4d.24xlarge Instance Type, so that the Scheduling simulation accepts vGPU Resource requests and provisions the Node. The overlaid capacity is used only for the Scheduling simulation and is unrelated to the actual Node's Allocatable.
 
 When Karpenter finds a Pending Pod, it first compares the Pod's requests with the Allocatable of existing Nodes to check whether the Pod can fit on an existing Node, and provisions a new Node only when it cannot. However, the Allocatable of an actual HAMi Node registers only `nvidia.com/gpu`, the number of vGPUs, and does not register `nvidia.com/gpumem` and `nvidia.com/gpucores`, so a Pod requesting `nvidia.com/gpumem` looks to Karpenter like a Pod that can fit on no existing Node. Therefore, whenever such a Pod becomes Pending, Karpenter always moves toward provisioning a new Node.
 
-This behavior cuts both ways. Even when HAMi Scheduler rejects the placement for reasons Karpenter does not know, such as the MIG Profile combination constraints, a new Node is added, so the Pod does not get stuck in the Pending state; however, more Nodes than necessary can be added even when there is actually room on the existing Nodes. In contrast, for Pods requesting only `nvidia.com/gpu`, which is visible in the Allocatable, Karpenter sees remaining vGPU slots on the existing Nodes even when HAMi Scheduler rejects the placement, so a new Node is not provisioned and the Pod can remain in the Pending state.
+Thanks to this behavior, even when HAMi Scheduler rejects the placement for reasons Karpenter does not know, such as the MIG Profile combination constraints, a new Node is added and the Pod does not get stuck in the Pending state; however, more Nodes than necessary can be added even when there is actually room on the existing Nodes. In contrast, for Pods requesting only `nvidia.com/gpu`, which is visible in the Allocatable, Karpenter sees remaining vGPU slots on the existing Nodes even when HAMi Scheduler rejects the placement, so a new Node is not provisioned and the Pod can remain in the Pending state.
 
-#### 1.7.2. MIG Mode Pre-enabling
+#### 1.7.1. MIG Mode Pre-enabling
 
 Since Ampere GPUs such as the A100 require a GPU Reset to change MIG Mode, on a Node booted with MIG Mode disabled, HAMi Device Plugin fails to enable MIG Mode at allocation time and the MIG Instance allocation fails. Therefore, a boot Script in the Node Group's userData or included in the AMI enables MIG Mode with `nvidia-smi -mig 1` at boot time when no Process is using the GPU and reboots the Node once, so that the Node is prepared with MIG Mode enabled from the start. Since the Hopper generation can change MIG Mode without a GPU Reset, this pre-enabling is needed only for the Ampere generation.
 

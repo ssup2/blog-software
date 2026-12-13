@@ -6,6 +6,22 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-14 1.6 도입부에 Health 관찰 지점 [File 10] 예제 신설** (사용자 "확인 방법을 1.6.1 앞에 annotation 예제와 kubelet
+  이야기로", KR/EN 동시, 미커밋): 1.6 제목 바로 아래 [File 10](장애 GPU 1장이 health:false + Allocatable 40→30, 캡션에
+  "예제"와 "health 외 필드 생략" 명시 — 장애 실측이 없어 File 예제 관례로 구성, UUID는 File 2의 실측 Node 재사용) + 설명
+  문단(구 1.6.2 "두 곳 반영" P5를 흡수·확장 — GPU별 상태는 Annotation, kubelet은 수치 감소로만 관찰). 1.6.2는 복구 문단만
+  남아 "Unhealthy 복구"로 개칭. 기존 File 10(NodeOverlay)은 File 11로 재번호(캡션+참조 각 1곳).
+  이어서 Event Set 공유 때문에 대기 실패 시 전체 GPU Unhealthy가 되는 인과도 1.6.1 문단에 보강(사용자 질문, health.go 검증).
+- **2026-12-14 1.6 소제목을 Unhealthy 축으로 재명명 + 구독 실패 문단 이동** (사용자 "감지/처리 구분이 직관적이지 않다",
+  KR/EN 동시, 미커밋): 1.6.1 Unhealthy 판정(감지 원리 → 구독 실패 보수 동작(P4를 P1 뒤로 이동 — Event 이야기 연속)
+  → App Xid 무시 → 환경 변수) / 1.6.2 Unhealthy 반영과 복구(두 곳 반영 → 복구 없음). 두 제목이 같은 키워드(Unhealthy)로
+  "만드는 조건 / 이후 결과"의 쌍이 되도록 함. EN: Unhealthy Decision / Unhealthy Reflection and Recovery(본문 용어와 일치).
+- **2026-12-14 [File 2]에 status.allocatable 추가** (사용자 요청 "Allocatable에 gpu만 등록됨을 node yaml로", KR/EN 동시,
+  미커밋): 블록에 `nvidia.com/gpu: "40"` (4 GPUs × deviceSplitCount 10 주석) 추가, 캡션 "…Annotation과 Allocatable"로 갱신.
+  값 근거: 같은 Node(ip-10-210-73-17)의 L4 재실측 시 warmup 확인 출력 "hami registered: allocatable=40" (2026-12-12 세션,
+  신규 블록/번호 없이 기존 File 2 Node yaml 발췌 확장이라 재번호 불필요). 설명 문단에 "gpumem/gpucores는 Allocatable 미등록,
+  Scheduler가 Annotation 기반 관리" 2문장 추가 — 1.7.1 Karpenter 동작 설명의 근거가 1.1에서 선행 제시됨.
+  같은 커밋에서 [Shell 3] port-forward 명령과 샘플링 주석 사이 빈 줄 추가(묶음 구분 규칙).
 - **2026-12-14 1.6을 소제목 2개로 분리 + 문단 재배열** (사용자 "내용이 왔다갔다" 피드백, KR/EN 동시, 미커밋):
   1.6.1 GPU 장애 감지(감지 원리 → App 오류 Xid 무시(괄호로 Xid 공식 명칭 추가) → 환경 변수 → 구독 실패 보수 동작) /
   1.6.2 Unhealthy 상태 처리(두 곳 반영 — kubelet Unhealthy Device + register Annotation health:false, 소스로 검증

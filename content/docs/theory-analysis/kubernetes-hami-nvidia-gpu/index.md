@@ -82,13 +82,16 @@ HAMi Device Plugin은 물리 GPU마다 `deviceSplitCount`개의 Device ID를 생
 
 [Table 3]은 Pod의 요청을 보정하는 vGPU 설정을 나타내고 있다. [Table 3]의 설정은 HAMi Device Plugin의 `Allocate()` 응답과는 관계없이, Pod 생성 시 Mutating Webhook이 Pod spec을 변경하거나 Scheduling 시 HAMi Scheduler가 요청량을 계산할 때 적용된다. `runtimeClassName`이 비어 있으면 Kubernetes의 Default RuntimeClass가 이용된다.
 
-```yaml {caption="[File 2] vGPU 설정이 반영된 Node Annotation", linenos=table}
+```yaml {caption="[File 2] vGPU 설정이 반영된 Node Annotation과 Allocatable", linenos=table}
 apiVersion: v1
 kind: Node
 metadata:
   name: ip-10-210-73-17.ap-northeast-2.compute.internal
   annotations:
     hami.io/node-nvidia-register: '[{"id":"GPU-52223a4f-...","index":1,"count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true},{"id":"GPU-d56f5ef1-...","index":2,"count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true},{"id":"GPU-38aef058-...","index":3,"count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true},{"id":"GPU-255b015d-...","count":10,"devmem":23034,"devcore":100,"type":"NVIDIA L4","mode":"hami-core","health":true}]'
+status:
+  allocatable:
+    nvidia.com/gpu: "40"  # 4 GPUs x deviceSplitCount 10
 ```
 
 {{< table caption="[Table 4] NVIDIA GPU의 Node Register Annotation 값" >}}
@@ -106,6 +109,8 @@ metadata:
 {{< /table >}}
 
 [File 2]는 HAMi Device Plugin이 GPU Node에 주기적으로 기록하는 `hami.io/node-nvidia-register` Annotation을 나타내고 있으며, 각 GPU 항목에는 [Table 4]와 같이 [Table 2]의 설정이 반영된 값이 기록된다. 마지막 GPU처럼 `index`와 `numa`가 `0`인 경우에는 JSON에서 생략된다. `devmem`은 Driver가 보고하는 물리 Memory 크기이기 때문에, 24GB L4에서 표기 용량보다 조금 작은 `23034` MiB가 기록된다.
+
+Node의 Allocatable에는 vGPU 개수인 `nvidia.com/gpu`만 물리 GPU 4장 × `deviceSplitCount`인 `40`으로 등록된다. `nvidia.com/gpumem`과 `nvidia.com/gpucores`는 Allocatable에 등록되지 않으며, HAMi Scheduler가 `hami.io/node-nvidia-register` Annotation의 `devmem`과 `devcore` 값을 기반으로 가용량을 관리한다.
 
 ### 1.2. Library 전달
 
@@ -306,6 +311,7 @@ while time.time() < end:
 
 # Port-forward to the vgpu-monitor metrics port
 $ kubectl -n addon-hami port-forward pod/hami-device-plugin-rbsr7 19394:9394 &
+
 # Sample the per-vGPU utilization metric three times
 $ for i in 1 2 3; do
     curl -s http://127.0.0.1:19394/metrics | grep -v "^#" | grep -i "utilization.*hami-core-pod" | head -4
@@ -725,29 +731,40 @@ HAMi Device Plugin의 Log는 이 과정을 네 종류의 Record로 보여준다.
 
 ### 1.6. GPU Health Check
 
-#### 1.6.1. GPU 장애 감지
+```yaml {caption="[File 10] 장애 GPU가 반영된 Node Annotation과 Allocatable 예제 (health 외 필드는 생략)", linenos=table}
+apiVersion: v1
+kind: Node
+metadata:
+  annotations:
+    hami.io/node-nvidia-register: '[{"id":"GPU-52223a4f-...","health":true},{"id":"GPU-d56f5ef1-...","health":false},{"id":"GPU-38aef058-...","health":true},{"id":"GPU-255b015d-...","health":true}]'
+status:
+  allocatable:
+    nvidia.com/gpu: "30"  # vGPUs of the unhealthy GPU are excluded (40 -> 30)
+```
+
+GPU Health Check의 결과는 두 곳에 반영된다. 정상 상태의 Node는 [File 2]와 같이 모든 GPU의 `health`가 `true`이고 Allocatable의 `nvidia.com/gpu`가 `40`이지만, GPU 1장이 장애로 판정되면 [File 10]과 같이 바뀐다. GPU별 상태는 `hami.io/node-nvidia-register` Annotation에 GPU 단위의 `health` 필드로 기록되어 장애 GPU만 `false`로 바뀌며, HAMi Scheduler는 이 필드를 읽어 해당 GPU를 선택에서 제외한다.
+
+kubelet에는 장애 GPU로 만든 vGPU들이 Unhealthy Device로 보고되어 Node의 Allocatable에서 제외된다. Device 단위의 상태는 밖에서 조회할 수 없기 때문에, Allocatable에서는 `nvidia.com/gpu`가 `40`에서 `30`으로 줄어든 수치로만 나타난다.
+
+#### 1.6.1. Unhealthy 판정
 
 HAMi Device Plugin은 NVIDIA Device Plugin의 Health Check 구현을 이어받아 GPU의 장애를 감지한다. 감지의 기준이 되는 **Xid**는 NVIDIA Driver가 GPU에서 오류를 감지했을 때 남기는 오류 번호이며, 잘못된 Memory 접근이나 GPU 통신 두절처럼 번호마다 오류의 원인이 정의되어 있다. HAMi Device Plugin은 NVML Event를 구독하여 Xid 발생을 전달받고, GPU 장애를 뜻하는 Critical Error Event가 발생하면 해당 GPU를 `Unhealthy`로 표시하여 새로운 할당을 막는다. ECC Event도 함께 구독하지만 `Unhealthy` 판정에는 이용하지 않는다.
+
+Event 구독이 실패하는 경우에는 보수적으로 동작한다. NVML Event 등록에 실패한 GPU는 장애가 발생해도 감지할 방법이 없기 때문에 처음부터 `Unhealthy`로 표시된다. Event 대기는 Node의 모든 GPU가 공유하는 하나의 Event Set에서 이루어지기 때문에, 대기 자체가 실패하면 어느 GPU의 장애도 감지할 수 없는 상태가 되어 Node의 모든 GPU가 `Unhealthy`로 표시된다.
 
 모든 Xid가 GPU 자체의 장애를 뜻하지는 않는다. App이 허용되지 않은 Memory 주소에 접근하는 경우처럼 App의 잘못으로 발생하는 번호도 있기 때문에, Xid `13` (Graphics Engine Exception), `31` (GPU Memory Page Fault), `43` (GPU Stopped Processing), `45` (Preemptive Cleanup), `68` (Video Processor Exception), `109` (Context Switch Timeout) 는 Application 오류로 간주되어 기본적으로 무시된다. App의 버그 때문에 정상적인 GPU가 `Unhealthy`로 표시되는 것을 막기 위해서다.
 
 무시할 Xid는 환경 변수로 조정할 수 있다. `DP_DISABLE_HEALTHCHECKS` 환경 변수는 추가로 무시할 Xid 목록을 지정하거나 `all`로 Health Check 전체를 비활성화하며, `DP_ENABLE_HEALTHCHECKS` 환경 변수는 무시되는 Xid를 다시 활성화한다. 두 환경 변수는 Helm의 `devicePlugin.extraEnvs`로 지정할 수 있다.
 
-Event 구독이 실패하는 경우에는 보수적으로 동작한다. NVML Event 등록에 실패한 GPU는 장애가 발생해도 감지할 방법이 없기 때문에 처음부터 `Unhealthy`로 표시되고, Event 대기 자체가 실패하면 모든 GPU가 `Unhealthy`로 표시된다.
-
-#### 1.6.2. Unhealthy 상태 처리
-
-`Unhealthy` 표시는 두 곳에 반영된다. kubelet에는 해당 GPU로 만든 vGPU들이 Unhealthy Device로 보고되어 Node의 Allocatable에서 제외되고, `hami.io/node-nvidia-register` Annotation에는 해당 GPU의 `health` 필드가 `false`로 기록되어 HAMi Scheduler의 GPU 선택에서도 제외된다.
+#### 1.6.2. Unhealthy 복구
 
 `Unhealthy`로 표시된 GPU를 다시 `Healthy`로 되돌리는 경로는 구현되어 있지 않다. 따라서 GPU가 복구되어도 HAMi Device Plugin Pod를 재시작해야 해당 GPU를 다시 이용할 수 있다. 또한 Health Check는 GPU의 새로운 할당만 막을 뿐, 이미 해당 GPU를 이용 중인 Pod를 종료하거나 다른 Node로 옮기지는 않는다.
 
 ### 1.7. EKS Karpenter 환경 구성
 
-#### 1.7.1. NodeOverlay 활용
-
 Karpenter는 Pending Pod의 Resource 요청을 Instance Type의 capacity와 비교하여 Node를 프로비저닝하는데, `nvidia.com/gpumem` 같은 HAMi의 확장 Resource는 Karpenter가 모르는 Resource이기 때문에 이를 요청하는 Pod만으로는 Node 생성이 시작되지 않는다.
 
-```yaml {caption="[File 10] vGPU Resource 프로비저닝을 위한 Karpenter NodeOverlay", linenos=table}
+```yaml {caption="[File 11] vGPU Resource 프로비저닝을 위한 Karpenter NodeOverlay", linenos=table}
 apiVersion: karpenter.sh/v1alpha1
 kind: NodeOverlay
 metadata:
@@ -762,13 +779,13 @@ spec:
     - p4d.24xlarge
 ```
 
-Karpenter의 **NodeOverlay**는 Scheduling 시뮬레이션에 이용하는 Instance Type 정보에 가격이나 Resource capacity 같은 속성을 덧씌우는 기능이며, `requirements`로 선택한 Instance Type에만 적용된다. Karpenter가 알지 못하는 확장 Resource를 Instance Type의 capacity에 추가하는 용도로 활용할 수 있으며, [File 10]은 이를 이용하여 문제를 해결하는 예시를 나타내고 있다. p4d.24xlarge Instance Type의 capacity에 A100 40GB 8장 분량의 `nvidia.com/gpumem` (40960 × 8 = `327680`) 을 주입하여, Scheduling 시뮬레이션이 vGPU Resource 요청을 수용하고 Node를 프로비저닝하도록 한다. 덧씌운 capacity는 Scheduling 시뮬레이션에만 쓰이고 실제 Node의 Allocatable과는 무관하다.
+Karpenter의 **NodeOverlay**는 Scheduling Simulation에 이용하는 Instance Type 정보에 가격이나 Resource capacity 같은 속성을 덧씌우는 기능이며, [File 11]은 이를 이용하여 문제를 해결하는 예시를 나타내고 있다. p4d.24xlarge Instance Type의 capacity에 A100 40GB 8장 분량의 `nvidia.com/gpumem` (40960 × 8 = `327680`) 을 주입하여, Scheduling Simulation이 vGPU Resource 요청을 수용하고 Node를 프로비저닝하도록 한다. 덧씌운 capacity는 Scheduling Simulation에만 쓰이고 실제 Node의 Allocatable과는 무관하다.
 
 Karpenter는 Pending Pod를 발견하면 먼저 Pod의 요청과 기존 Node의 Allocatable을 비교하여 기존 Node에 들어갈 수 있는지 확인하고, 들어갈 수 없을 때만 신규 Node를 프로비저닝한다. 그런데 실제 HAMi Node의 Allocatable에는 vGPU 개수인 `nvidia.com/gpu`만 등록되고 `nvidia.com/gpumem`과 `nvidia.com/gpucores`는 등록되지 않기 때문에, `nvidia.com/gpumem`을 요청하는 Pod는 Karpenter의 눈에 어떤 기존 Node에도 들어갈 수 없는 Pod로 보인다. 따라서 이런 Pod가 Pending이 되면 Karpenter는 항상 신규 Node를 프로비저닝하는 쪽으로 동작한다.
 
-이 동작은 양면적이다. HAMi Scheduler가 MIG Profile 조합 제약처럼 Karpenter가 알지 못하는 이유로 배치를 거부해도 신규 Node가 추가되기 때문에 Pod가 Pending으로 고착되지는 않지만, 기존 Node에 실제로는 자리가 있는 경우에도 필요 이상의 Node가 추가될 수 있다. 반대로 Allocatable에 보이는 `nvidia.com/gpu`만 요청하는 Pod는 HAMi Scheduler가 배치를 거부해도 Karpenter의 눈에는 기존 Node에 vGPU 자리가 남아 있는 것으로 보이기 때문에, 신규 Node가 프로비저닝되지 않고 Pod가 Pending 상태로 남을 수 있다.
+이 동작 덕분에 HAMi Scheduler가 MIG Profile 조합 제약처럼 Karpenter가 알지 못하는 이유로 배치를 거부해도 신규 Node가 추가되어 Pod가 Pending으로 고착되지는 않지만, 기존 Node에 실제로는 자리가 있는 경우에도 필요 이상의 Node가 추가될 수 있다. 반대로 Allocatable에 보이는 `nvidia.com/gpu`만 요청하는 Pod는 HAMi Scheduler가 배치를 거부해도 Karpenter의 눈에는 기존 Node에 vGPU 자리가 남아 있는 것으로 보이기 때문에, 신규 Node가 프로비저닝되지 않고 Pod가 Pending 상태로 남을 수 있다.
 
-#### 1.7.2. MIG Mode 사전 활성화
+#### 1.7.1. MIG Mode 사전 활성화
 
 A100 같은 Ampere GPU는 MIG Mode 전환에 GPU Reset이 필요하기 때문에, MIG Mode가 꺼진 채 부팅된 Node에서는 HAMi Device Plugin이 할당 시점에 MIG Mode를 켜지 못해 MIG Instance 할당이 실패한다. 따라서 Node Group의 userData나 AMI에 포함한 부팅 Script가 GPU를 이용하는 Process가 없는 부팅 시점에 `nvidia-smi -mig 1`로 MIG Mode를 켜고 Node를 한 번 재부팅하여, Node가 처음부터 MIG Mode가 켜진 상태로 준비되도록 한다. Hopper 세대부터는 GPU Reset 없이 MIG Mode를 전환할 수 있기 때문에 이러한 사전 활성화는 Ampere 세대에만 필요하다.
 
