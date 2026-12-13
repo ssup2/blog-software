@@ -623,7 +623,7 @@ GPU 0: NVIDIA A100-SXM4-40GB (UUID: GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf)
   MIG 2g.10gb     Device  0: (UUID: MIG-ef23c69e-e1ae-5533-a3d0-a91694382ff9)
 ```
 
-[Shell 5]는 Config 8 구성이 완성된 모습을 Pod별로 나타내고 있다. Annotation에는 HAMi-core Mode와 동일한 공통 Annotation이 기록되고, 그 위에 MIG 예약 내역을 담는 `hami.io/vgpu-mig-allocations`가 추가된다. 세 Pod의 `hami.io/vgpu-mig-allocations` Annotation은 모두 같은 `gpuUUID`를 담고 있어 `binpack` 정책으로 같은 GPU에 모인 것을 확인할 수 있고, `placement`의 `start`는 예상대로 `2g.10gb`가 0과 2, `3g.20gb`가 4이다. `hami.io/vgpu-devices-allocated` Annotation에는 요청한 9000과 19000 대신 선택된 Profile의 Memory 크기인 9984와 20224, Core 값인 29와 43이 기록되어 있다.
+[Shell 5]는 Config 8 구성이 완성된 모습을 Pod별로 나타내고 있다. Annotation에는 HAMi-core Mode와 동일한 공통 Annotation이 기록되고, 그 위에 MIG 예약 내역을 담는 `hami.io/vgpu-mig-allocations`가 추가된다. 세 Pod의 `hami.io/vgpu-mig-allocations` Annotation은 모두 같은 `gpuUUID`를 담고 있어 `binpack` 정책으로 같은 GPU에 모인 것을 확인할 수 있고, `placement`의 `start`는 예상대로 `2g.10gb`가 `0`과 `2`, `3g.20gb`가 `4`이다. `hami.io/vgpu-devices-allocated` Annotation에는 요청한 `9000`과 `19000` 대신 선택된 Profile의 Memory 크기인 `9984`와 `20224`, Core 값인 `29`와 `43`이 기록되어 있다.
 
 HAMi Device Plugin이 Container에 주입하는 환경 변수는 `NVIDIA_VISIBLE_DEVICES` 하나이며, 예약된 MIG Instance의 UUID가 담겨 Container가 해당 MIG Device만 바라보게 한다. env 조회에 HAMi-core Mode에서 주입되던 `CUDA_DEVICE`, `GPU_CORE` 변수들을 포함했지만 `NVIDIA_VISIBLE_DEVICES`만 출력되어, `CUDA_DEVICE_MEMORY_LIMIT` 같은 제한 환경 변수가 주입되지 않는 것을 확인할 수 있다. MIG Mode에서는 제한이 Library가 아니라 MIG Instance의 Hardware 격리로 이루어지기 때문에 HAMi-core Library와 제한 환경 변수가 모두 필요 없다. Pod 안의 `nvidia-smi -L`도 환경 변수의 UUID와 일치하는 MIG Device 하나만 보여준다.
 
@@ -725,17 +725,27 @@ HAMi Device Plugin의 Log는 이 과정을 네 종류의 Record로 보여준다.
 
 ### 1.6. GPU Health Check
 
-HAMi Device Plugin은 NVIDIA Device Plugin의 Health Check 구현을 이어받아 NVML Event로 GPU 장애를 감지한다. **Xid** (NVIDIA Driver가 보고하는 GPU 오류 번호) Critical Error Event가 발생하면 해당 GPU를 `Unhealthy`로 표시하며, ECC Event도 구독하지만 `Unhealthy` 판정에는 이용하지 않는다. NVML Event 등록에 실패한 GPU도 `Unhealthy`로 표시되고, Event 대기 자체가 실패하면 모든 GPU가 `Unhealthy`로 표시된다.
+#### 1.6.1. GPU 장애 감지
 
-Xid `13`, `31`, `43`, `45`, `68`, `109`는 GPU 장애가 아닌 Application 오류로 간주되어 기본적으로 무시된다. `DP_DISABLE_HEALTHCHECKS` 환경 변수는 추가로 무시할 Xid 목록을 지정하거나 `all`로 Health Check 전체를 비활성화하며, `DP_ENABLE_HEALTHCHECKS` 환경 변수는 무시되는 Xid를 다시 활성화한다. 두 환경 변수는 Helm의 `devicePlugin.extraEnvs`로 지정할 수 있다.
+HAMi Device Plugin은 NVIDIA Device Plugin의 Health Check 구현을 이어받아 GPU의 장애를 감지한다. 감지의 기준이 되는 **Xid**는 NVIDIA Driver가 GPU에서 오류를 감지했을 때 남기는 오류 번호이며, 잘못된 Memory 접근이나 GPU 통신 두절처럼 번호마다 오류의 원인이 정의되어 있다. HAMi Device Plugin은 NVML Event를 구독하여 Xid 발생을 전달받고, GPU 장애를 뜻하는 Critical Error Event가 발생하면 해당 GPU를 `Unhealthy`로 표시하여 새로운 할당을 막는다. ECC Event도 함께 구독하지만 `Unhealthy` 판정에는 이용하지 않는다.
 
-`Unhealthy`로 표시된 GPU를 `Healthy`로 되돌리는 경로는 존재하지 않기 때문에, GPU가 복구되어도 HAMi Device Plugin Pod를 재시작해야 다시 이용할 수 있다. 또한 Health Check는 GPU의 할당만 막을 뿐, 이미 해당 GPU를 이용 중인 Pod를 종료하지는 않는다.
+모든 Xid가 GPU 자체의 장애를 뜻하지는 않는다. App이 허용되지 않은 Memory 주소에 접근하는 경우처럼 App의 잘못으로 발생하는 번호도 있기 때문에, Xid `13` (Graphics Engine Exception), `31` (GPU Memory Page Fault), `43` (GPU Stopped Processing), `45` (Preemptive Cleanup), `68` (Video Processor Exception), `109` (Context Switch Timeout) 는 Application 오류로 간주되어 기본적으로 무시된다. App의 버그 때문에 정상적인 GPU가 `Unhealthy`로 표시되는 것을 막기 위해서다.
+
+무시할 Xid는 환경 변수로 조정할 수 있다. `DP_DISABLE_HEALTHCHECKS` 환경 변수는 추가로 무시할 Xid 목록을 지정하거나 `all`로 Health Check 전체를 비활성화하며, `DP_ENABLE_HEALTHCHECKS` 환경 변수는 무시되는 Xid를 다시 활성화한다. 두 환경 변수는 Helm의 `devicePlugin.extraEnvs`로 지정할 수 있다.
+
+Event 구독이 실패하는 경우에는 보수적으로 동작한다. NVML Event 등록에 실패한 GPU는 장애가 발생해도 감지할 방법이 없기 때문에 처음부터 `Unhealthy`로 표시되고, Event 대기 자체가 실패하면 모든 GPU가 `Unhealthy`로 표시된다.
+
+#### 1.6.2. Unhealthy 상태 처리
+
+`Unhealthy` 표시는 두 곳에 반영된다. kubelet에는 해당 GPU로 만든 vGPU들이 Unhealthy Device로 보고되어 Node의 Allocatable에서 제외되고, `hami.io/node-nvidia-register` Annotation에는 해당 GPU의 `health` 필드가 `false`로 기록되어 HAMi Scheduler의 GPU 선택에서도 제외된다.
+
+`Unhealthy`로 표시된 GPU를 다시 `Healthy`로 되돌리는 경로는 구현되어 있지 않다. 따라서 GPU가 복구되어도 HAMi Device Plugin Pod를 재시작해야 해당 GPU를 다시 이용할 수 있다. 또한 Health Check는 GPU의 새로운 할당만 막을 뿐, 이미 해당 GPU를 이용 중인 Pod를 종료하거나 다른 Node로 옮기지는 않는다.
 
 ### 1.7. EKS Karpenter 환경 구성
 
-1.5.4와 1.5.5의 MIG Mode Test는 MIG Mode가 켜진 Node를 전제로 하는데, Karpenter로 GPU Node를 프로비저닝하는 EKS 환경에서는 그 Node를 준비하기 위한 두 가지 사전 작업이 필요하다. 하나는 vGPU Resource만 요청하는 Pod으로도 Node가 프로비저닝되도록 하는 것이고, 다른 하나는 Node 부팅 시점에 GPU의 MIG Mode를 켜 두는 것이다.
+#### 1.7.1. NodeOverlay 활용
 
-Karpenter는 Pending Pod의 Resource 요청을 Instance Type의 capacity와 비교하여 Node를 프로비저닝하는데, `nvidia.com/gpumem` 같은 HAMi의 확장 Resource는 Karpenter가 모르는 Resource이기 때문에 이를 요청하는 Pod만으로는 Node 생성이 시작되지 않는다 (`no instance type has enough resources`).
+Karpenter는 Pending Pod의 Resource 요청을 Instance Type의 capacity와 비교하여 Node를 프로비저닝하는데, `nvidia.com/gpumem` 같은 HAMi의 확장 Resource는 Karpenter가 모르는 Resource이기 때문에 이를 요청하는 Pod만으로는 Node 생성이 시작되지 않는다.
 
 ```yaml {caption="[File 10] vGPU Resource 프로비저닝을 위한 Karpenter NodeOverlay", linenos=table}
 apiVersion: karpenter.sh/v1alpha1
@@ -752,40 +762,15 @@ spec:
     - p4d.24xlarge
 ```
 
-[File 10]은 이 문제를 해결하는 Karpenter의 **NodeOverlay** 예시를 나타내고 있다. p4d.24xlarge Instance Type의 capacity에 A100 40GB 8장 분량의 `nvidia.com/gpumem` (40960 × 8 = `327680`) 을 주입하여, Scheduling 시뮬레이션이 vGPU Resource 요청을 수용하고 Node를 프로비저닝하도록 한다. capacity는 Scheduling 시뮬레이션에만 쓰이고 실제 Node의 Allocatable과는 무관하다.
+Karpenter의 **NodeOverlay**는 Scheduling 시뮬레이션에 이용하는 Instance Type 정보에 가격이나 Resource capacity 같은 속성을 덧씌우는 기능이며, `requirements`로 선택한 Instance Type에만 적용된다. Karpenter가 알지 못하는 확장 Resource를 Instance Type의 capacity에 추가하는 용도로 활용할 수 있으며, [File 10]은 이를 이용하여 문제를 해결하는 예시를 나타내고 있다. p4d.24xlarge Instance Type의 capacity에 A100 40GB 8장 분량의 `nvidia.com/gpumem` (40960 × 8 = `327680`) 을 주입하여, Scheduling 시뮬레이션이 vGPU Resource 요청을 수용하고 Node를 프로비저닝하도록 한다. 덧씌운 capacity는 Scheduling 시뮬레이션에만 쓰이고 실제 Node의 Allocatable과는 무관하다.
 
-```shell {caption="[Shell 7] MIG Mode가 꺼진 Node에서 MIG Instance 할당이 실패하는 모습"}
-# Allocation fails because MIG Mode is disabled on the GPU
-$ kubectl describe pod mig-2g-a
-...
-  Normal   Scheduled                 3m15s  hami-scheduler  Successfully assigned default/mig-2g-a to ip-10-210-126-83.ap-northeast-2.compute.internal
-  Warning  UnexpectedAdmissionError  3m15s  kubelet         Allocate failed due to rpc error: code = Unknown desc = resolve allocated NVIDIA devices: gpu 7 MIG enable is pending (current=0 pending=1): MIG mode change requires a GPU reset or VM reboot. Manual operator action may be needed: try nvidia-smi --gpu-reset, or reboot the VM if the hypervisor does not allow GPU reset. ...
+Karpenter는 Pending Pod를 발견하면 먼저 Pod의 요청과 기존 Node의 Allocatable을 비교하여 기존 Node에 들어갈 수 있는지 확인하고, 들어갈 수 없을 때만 신규 Node를 프로비저닝한다. 그런데 실제 HAMi Node의 Allocatable에는 vGPU 개수인 `nvidia.com/gpu`만 등록되고 `nvidia.com/gpumem`과 `nvidia.com/gpucores`는 등록되지 않기 때문에, `nvidia.com/gpumem`을 요청하는 Pod는 Karpenter의 눈에 어떤 기존 Node에도 들어갈 수 없는 Pod로 보인다. 따라서 이런 Pod가 Pending이 되면 Karpenter는 항상 신규 Node를 프로비저닝하는 쪽으로 동작한다.
 
-# The device plugin cannot restore MIG instances either
-$ kubectl logs -n addon-hami ds/hami-device-plugin -c device-plugin | grep 'MIG enable is pending' | tail -1
-I1123 15:06:11.062891   39735 server.go:918] "periodic MIG reconciliation skipped" err="restore MIG instances during initialization: gpu 0 MIG enable is pending (current=0 pending=1): MIG mode change requires a GPU reset or VM reboot. ..."
-```
+이 동작은 양면적이다. HAMi Scheduler가 MIG Profile 조합 제약처럼 Karpenter가 알지 못하는 이유로 배치를 거부해도 신규 Node가 추가되기 때문에 Pod가 Pending으로 고착되지는 않지만, 기존 Node에 실제로는 자리가 있는 경우에도 필요 이상의 Node가 추가될 수 있다. 반대로 Allocatable에 보이는 `nvidia.com/gpu`만 요청하는 Pod는 HAMi Scheduler가 배치를 거부해도 Karpenter의 눈에는 기존 Node에 vGPU 자리가 남아 있는 것으로 보이기 때문에, 신규 Node가 프로비저닝되지 않고 Pod가 Pending 상태로 남을 수 있다.
 
-[Shell 7]은 MIG Mode가 꺼진 상태로 부팅된 Node에서 MIG Instance를 요청하는 Pod를 적용한 결과이다. GPU의 MIG Mode가 꺼져 있으면 HAMi Device Plugin이 첫 할당 시점에 MIG Mode를 직접 켜는데, HAMi Scheduler의 Binding까지는 성공하지만 kubelet의 `Allocate()`에서 MIG Mode를 켜다 실패하여 Pod가 거부된다. HAMi Device Plugin은 NVML의 `SetMigMode`로 MIG Mode를 pending 상태까지 걸어 두지만 GPU Reset은 직접 수행하지 못하는데, 자신과 `vgpu-monitor`가 NVML Handle을 쥐고 있는 데다 NVSwitch 시스템에서는 Fabric Manager를 중지하고 GPU 전체를 함께 Reset해야 하기 때문이다.
+#### 1.7.2. MIG Mode 사전 활성화
 
-이 문제는 Node Group의 userData에 GPU를 이용하는 Process가 없는 부팅 시점에 `nvidia-smi -mig 1`로 전체 GPU의 MIG Mode를 켜는 Script를 추가하여 해결한다. A100 같은 Ampere GPU는 MIG Mode 변경에 GPU Reset이 필요한데, EC2에서는 `nvidia-smi --gpu-reset`이 다른 Client가 GPU를 이용 중이라는 이유로 거부되기 때문에 Reset 대신 Node를 재부팅하여 변경을 적용한다. MIG Mode는 재부팅 후에도 유지되고, cloud-init의 user script는 Instance당 1회만 실행되기 때문에 재부팅 Loop는 발생하지 않는다. Hopper 세대부터는 MIG Mode 전환에 GPU Reset이 필요하지 않기 때문에, 이러한 사전 활성화는 Ampere 세대에만 필요하다.
-
-```shell {caption="[Shell 8] userData로 부팅 시점에 자동 활성화된 MIG Mode"}
-# MIG Mode already enabled on all GPUs at boot
-$ nvidia-smi --query-gpu=index,mig.mode.current --format=csv
-index, mig.mode.current
-0, Enabled
-1, Enabled
-...
-7, Enabled
-
-# First boot at 16:49, then the reboot by the user script at 16:50
-$ last reboot | head -2
-reboot   system boot  6.12.115-140.210 Mon Nov 23 16:50   still running
-reboot   system boot  6.12.115-140.210 Mon Nov 23 16:49 - 16:50  (00:01)
-```
-
-[Shell 8]은 위의 userData Script가 적용된 Node를 나타내고 있다. Instance는 16:49에 최초로 부팅되어 user script가 MIG Mode를 켜고 재부팅하였고, 16:50에 다시 부팅되면서 8장의 GPU가 모두 `Enabled`로 활성화되었다. 이 Node에서는 [Shell 7]의 할당 실패 없이 MIG Instance 요청 Pod가 곧바로 배치되어, 1.5.4의 [Shell 5]와 1.5.5의 [Shell 6] Test를 수행할 수 있다.
+A100 같은 Ampere GPU는 MIG Mode 전환에 GPU Reset이 필요하기 때문에, MIG Mode가 꺼진 채 부팅된 Node에서는 HAMi Device Plugin이 할당 시점에 MIG Mode를 켜지 못해 MIG Instance 할당이 실패한다. 따라서 Node Group의 userData나 AMI에 포함한 부팅 Script가 GPU를 이용하는 Process가 없는 부팅 시점에 `nvidia-smi -mig 1`로 MIG Mode를 켜고 Node를 한 번 재부팅하여, Node가 처음부터 MIG Mode가 켜진 상태로 준비되도록 한다. Hopper 세대부터는 GPU Reset 없이 MIG Mode를 전환할 수 있기 때문에 이러한 사전 활성화는 Ampere 세대에만 필요하다.
 
 ## 2. 참조
 

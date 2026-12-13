@@ -623,7 +623,7 @@ GPU 0: NVIDIA A100-SXM4-40GB (UUID: GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf)
   MIG 2g.10gb     Device  0: (UUID: MIG-ef23c69e-e1ae-5533-a3d0-a91694382ff9)
 ```
 
-[Shell 5] shows the completed Config 8 composition per Pod. The Annotations record the same common Annotations as HAMi-core Mode, with `hami.io/vgpu-mig-allocations` holding the MIG reservation added on top. The `hami.io/vgpu-mig-allocations` Annotations of the three Pods all contain the same `gpuUUID`, confirming that the `binpack` policy gathered them on the same GPU, and the `start` of `placement` is 0 and 2 for `2g.10gb` and 4 for `3g.20gb` as expected. The `hami.io/vgpu-devices-allocated` Annotation records the selected Profiles' Memory sizes 9984 and 20224 and Core values 29 and 43 instead of the requested 9000 and 19000.
+[Shell 5] shows the completed Config 8 composition per Pod. The Annotations record the same common Annotations as HAMi-core Mode, with `hami.io/vgpu-mig-allocations` holding the MIG reservation added on top. The `hami.io/vgpu-mig-allocations` Annotations of the three Pods all contain the same `gpuUUID`, confirming that the `binpack` policy gathered them on the same GPU, and the `start` of `placement` is `0` and `2` for `2g.10gb` and `4` for `3g.20gb` as expected. The `hami.io/vgpu-devices-allocated` Annotation records the selected Profiles' Memory sizes `9984` and `20224` and Core values `29` and `43` instead of the requested `9000` and `19000`.
 
 The only environment variable HAMi Device Plugin injects into the Container is `NVIDIA_VISIBLE_DEVICES`, which carries the UUID of the reserved MIG Instance so that the Container sees only that MIG Device. Although the env query includes the `CUDA_DEVICE` and `GPU_CORE` variables injected in HAMi-core Mode, only `NVIDIA_VISIBLE_DEVICES` is printed, confirming that limit environment variables such as `CUDA_DEVICE_MEMORY_LIMIT` are not injected. Since the limits in MIG Mode are enforced by the Hardware isolation of the MIG Instance rather than by a Library, neither the HAMi-core Library nor the limit environment variables are needed. `nvidia-smi -L` inside the Pod also shows only the single MIG Device matching the UUID of the environment variable.
 
@@ -725,17 +725,27 @@ The Log of HAMi Device Plugin shows this process with four kinds of Records. Whe
 
 ### 1.6. GPU Health Check
 
-HAMi Device Plugin inherits the Health Check implementation of NVIDIA Device Plugin and detects GPU failures through NVML Events. When an **Xid** (GPU error number reported by the NVIDIA Driver) Critical Error Event occurs, it marks the GPU as `Unhealthy`, and although it also subscribes to ECC Events, it does not use them for the `Unhealthy` decision. GPUs whose NVML Event registration fails are also marked `Unhealthy`, and if waiting for Events itself fails, all GPUs are marked `Unhealthy`.
+#### 1.6.1. GPU Failure Detection
 
-Xids `13`, `31`, `43`, `45`, `68`, and `109` are considered Application errors rather than GPU failures and are ignored by default. The `DP_DISABLE_HEALTHCHECKS` environment variable specifies additional Xids to ignore or disables the entire Health Check with `all`, and the `DP_ENABLE_HEALTHCHECKS` environment variable re-enables ignored Xids. Both environment variables can be specified through Helm's `devicePlugin.extraEnvs`.
+HAMi Device Plugin inherits the Health Check implementation of NVIDIA Device Plugin and detects GPU failures. The basis of the detection is the **Xid**, an error number that the NVIDIA Driver leaves when it detects an error on the GPU, and the cause of each error, such as an invalid Memory access or a GPU falling off the bus, is defined per number. HAMi Device Plugin subscribes to NVML Events to receive Xid occurrences, and when a Critical Error Event meaning a GPU failure occurs, it marks the GPU as `Unhealthy` to block new allocations. It also subscribes to ECC Events but does not use them for the `Unhealthy` decision.
 
-Since there is no path that turns a GPU marked `Unhealthy` back to `Healthy`, the HAMi Device Plugin Pod must be restarted to use the GPU again even after it recovers. Also, Health Check only prevents allocation of the GPU and does not terminate Pods already using it.
+Not every Xid means a failure of the GPU itself. Some numbers are caused by the App's own fault, such as accessing a Memory address that is not allowed, so Xids `13` (Graphics Engine Exception), `31` (GPU Memory Page Fault), `43` (GPU Stopped Processing), `45` (Preemptive Cleanup), `68` (Video Processor Exception), and `109` (Context Switch Timeout) are considered Application errors and are ignored by default. This prevents a healthy GPU from being marked `Unhealthy` because of an App bug.
+
+The Xids to ignore can be adjusted with environment variables. The `DP_DISABLE_HEALTHCHECKS` environment variable specifies additional Xids to ignore or disables the entire Health Check with `all`, and the `DP_ENABLE_HEALTHCHECKS` environment variable re-enables ignored Xids. Both environment variables can be specified through Helm's `devicePlugin.extraEnvs`.
+
+When the Event subscription itself fails, it behaves conservatively. A GPU whose NVML Event registration fails is marked `Unhealthy` from the start because there is no way to detect its failures, and if waiting for Events itself fails, all GPUs are marked `Unhealthy`.
+
+#### 1.6.2. Handling the Unhealthy State
+
+The `Unhealthy` mark is reflected in two places. To kubelet, the vGPUs created from the GPU are reported as Unhealthy Devices and excluded from the Node's Allocatable, and in the `hami.io/node-nvidia-register` Annotation, the GPU's `health` field is recorded as `false`, which also excludes the GPU from HAMi Scheduler's GPU selection.
+
+No path is implemented that turns a GPU marked `Unhealthy` back to `Healthy`. Therefore, even after the GPU recovers, the HAMi Device Plugin Pod must be restarted to use the GPU again. Also, Health Check only blocks new allocations of the GPU and does not terminate Pods already using it or move them to another Node.
 
 ### 1.7. EKS Karpenter Environment Setup
 
-The MIG Mode Tests in 1.5.4 and 1.5.5 assume a Node with MIG Mode enabled, and provisioning that Node with Karpenter on EKS requires two preparations. One is to let the Node be provisioned even with Pods requesting only vGPU Resources, and the other is to enable the GPU's MIG Mode at Node boot time.
+#### 1.7.1. Using NodeOverlay
 
-Karpenter provisions a Node by comparing the Resource requests of Pending Pods with the capacity of the Instance Type, but it does not know HAMi's extended Resources such as `nvidia.com/gpumem`, so Node creation does not start only with Pods requesting them (`no instance type has enough resources`).
+Karpenter provisions a Node by comparing the Resource requests of Pending Pods with the capacity of the Instance Type, but it does not know HAMi's extended Resources such as `nvidia.com/gpumem`, so Node creation does not start only with Pods requesting them.
 
 ```yaml {caption="[File 10] Karpenter NodeOverlay for provisioning with vGPU Resources", linenos=table}
 apiVersion: karpenter.sh/v1alpha1
@@ -752,40 +762,15 @@ spec:
     - p4d.24xlarge
 ```
 
-[File 10] shows an example of Karpenter's **NodeOverlay** that solves this problem. It injects `nvidia.com/gpumem` worth 8 A100 40GB GPUs (40960 × 8 = `327680`) into the capacity of the p4d.24xlarge Instance Type, so that the Scheduling simulation accepts vGPU Resource requests and provisions the Node. The capacity is used only for the Scheduling simulation and is unrelated to the actual Node's Allocatable.
+Karpenter's **NodeOverlay** is a feature that overlays attributes such as price or Resource capacity on the Instance Type information used for the Scheduling simulation, and it applies only to the Instance Types selected by `requirements`. It can be used to add extended Resources that Karpenter does not know to the capacity of an Instance Type, and [File 10] shows an example that solves the problem with it. It injects `nvidia.com/gpumem` worth 8 A100 40GB GPUs (40960 × 8 = `327680`) into the capacity of the p4d.24xlarge Instance Type, so that the Scheduling simulation accepts vGPU Resource requests and provisions the Node. The overlaid capacity is used only for the Scheduling simulation and is unrelated to the actual Node's Allocatable.
 
-```shell {caption="[Shell 7] MIG Instance allocation failing on a Node with MIG Mode disabled"}
-# Allocation fails because MIG Mode is disabled on the GPU
-$ kubectl describe pod mig-2g-a
-...
-  Normal   Scheduled                 3m15s  hami-scheduler  Successfully assigned default/mig-2g-a to ip-10-210-126-83.ap-northeast-2.compute.internal
-  Warning  UnexpectedAdmissionError  3m15s  kubelet         Allocate failed due to rpc error: code = Unknown desc = resolve allocated NVIDIA devices: gpu 7 MIG enable is pending (current=0 pending=1): MIG mode change requires a GPU reset or VM reboot. Manual operator action may be needed: try nvidia-smi --gpu-reset, or reboot the VM if the hypervisor does not allow GPU reset. ...
+When Karpenter finds a Pending Pod, it first compares the Pod's requests with the Allocatable of existing Nodes to check whether the Pod can fit on an existing Node, and provisions a new Node only when it cannot. However, the Allocatable of an actual HAMi Node registers only `nvidia.com/gpu`, the number of vGPUs, and does not register `nvidia.com/gpumem` and `nvidia.com/gpucores`, so a Pod requesting `nvidia.com/gpumem` looks to Karpenter like a Pod that can fit on no existing Node. Therefore, whenever such a Pod becomes Pending, Karpenter always moves toward provisioning a new Node.
 
-# The device plugin cannot restore MIG instances either
-$ kubectl logs -n addon-hami ds/hami-device-plugin -c device-plugin | grep 'MIG enable is pending' | tail -1
-I1123 15:06:11.062891   39735 server.go:918] "periodic MIG reconciliation skipped" err="restore MIG instances during initialization: gpu 0 MIG enable is pending (current=0 pending=1): MIG mode change requires a GPU reset or VM reboot. ..."
-```
+This behavior cuts both ways. Even when HAMi Scheduler rejects the placement for reasons Karpenter does not know, such as the MIG Profile combination constraints, a new Node is added, so the Pod does not get stuck in the Pending state; however, more Nodes than necessary can be added even when there is actually room on the existing Nodes. In contrast, for Pods requesting only `nvidia.com/gpu`, which is visible in the Allocatable, Karpenter sees remaining vGPU slots on the existing Nodes even when HAMi Scheduler rejects the placement, so a new Node is not provisioned and the Pod can remain in the Pending state.
 
-[Shell 7] shows the result of applying a Pod requesting a MIG Instance on a Node booted with MIG Mode disabled. When the GPU's MIG Mode is disabled, HAMi Device Plugin enables it at the first allocation, and although Binding by HAMi Scheduler succeeds, the Pod is rejected at kubelet's `Allocate()` as it fails while enabling MIG Mode. HAMi Device Plugin sets MIG Mode to the pending state with NVML's `SetMigMode` but cannot perform the GPU Reset itself, because it and `vgpu-monitor` hold NVML Handles, and on NVSwitch systems Fabric Manager must be stopped and all GPUs must be reset together.
+#### 1.7.2. MIG Mode Pre-enabling
 
-This issue is resolved by adding a Script to the Node Group's userData that enables MIG Mode of all GPUs with `nvidia-smi -mig 1` at boot time when no Process is using the GPUs. Ampere GPUs such as the A100 require a GPU Reset to change MIG Mode, but on EC2 `nvidia-smi --gpu-reset` is rejected because another Client is using the GPU, so the change is applied by rebooting the Node instead of resetting. MIG Mode is kept after the reboot, and the cloud-init user script runs only once per Instance, so no reboot Loop occurs. Since the Hopper generation, switching MIG Mode does not require a GPU Reset, so this pre-activation is needed only for the Ampere generation.
-
-```shell {caption="[Shell 8] MIG Mode auto-enabled at boot time by userData"}
-# MIG Mode already enabled on all GPUs at boot
-$ nvidia-smi --query-gpu=index,mig.mode.current --format=csv
-index, mig.mode.current
-0, Enabled
-1, Enabled
-...
-7, Enabled
-
-# First boot at 16:49, then the reboot by the user script at 16:50
-$ last reboot | head -2
-reboot   system boot  6.12.115-140.210 Mon Nov 23 16:50   still running
-reboot   system boot  6.12.115-140.210 Mon Nov 23 16:49 - 16:50  (00:01)
-```
-
-[Shell 8] shows a Node to which the userData Script above is applied. The Instance first booted at 16:49 where the user script enabled MIG Mode and rebooted, and it booted again at 16:50 with all 8 GPUs enabled. On this Node, a Pod requesting a MIG Instance is placed immediately without the allocation failure of [Shell 7], allowing the Tests of [Shell 5] in 1.5.4 and [Shell 6] in 1.5.5 to be performed.
+Since Ampere GPUs such as the A100 require a GPU Reset to change MIG Mode, on a Node booted with MIG Mode disabled, HAMi Device Plugin fails to enable MIG Mode at allocation time and the MIG Instance allocation fails. Therefore, a boot Script in the Node Group's userData or included in the AMI enables MIG Mode with `nvidia-smi -mig 1` at boot time when no Process is using the GPU and reboots the Node once, so that the Node is prepared with MIG Mode enabled from the start. Since the Hopper generation can change MIG Mode without a GPU Reset, this pre-enabling is needed only for the Ampere generation.
 
 ## 2. References
 

@@ -329,7 +329,7 @@ extenders:
 
 `filterVerb`와 `bindVerb`는 Scheduler Framework의 Filter와 Bind 단계에서 Extender를 호출하도록 지정한다. kube-scheduler의 Extender 설정에는 Node 점수 계산을 맡기는 `prioritizeVerb`와 Preemption 판단을 맡기는 `preemptVerb`도 있지만 HAMi는 이용하지 않는다. `prioritizeVerb`가 필요 없는 이유는 Scheduler Extender가 Filter 단계에서 이미 Scheduling 정책에 따라 점수를 계산하여 가장 적합한 Node 하나만 남기기 때문이다. `preemptVerb`가 설정되지 않았기 때문에 kube-scheduler의 Preemption은 Scheduler Extender의 판단 없이 수행된다.
 
-`managedResources`에는 Scheduler Extender가 관리하는 Accelerator Resource가 [File 2]에 정의된 Resource 이름으로 등록된다. kube-scheduler는 기본적으로 `NodeResourcesFit` Filter Plugin에서 Pod가 요청한 Resource와 Node의 Allocatable을 비교하여 Resource가 부족한 Node를 걸러낸다. 그런데 Accelerator의 Memory 크기와 Core 사용률을 요청하는 Resource는 Node의 Allocatable에 등록되지 않기 때문에, kube-scheduler가 그대로 비교하면 모든 Node가 Resource 부족으로 탈락한다. 따라서 `ignoredByScheduler: true`로 kube-scheduler가 이 Resource들을 비교하지 않도록 하고, Accelerator의 가용량 확인은 Accelerator별 할당 내역을 알고 있는 Scheduler Extender가 담당한다.
+`managedResources`에는 Scheduler Extender가 관리하는 Accelerator Resource가 [File 2]에 정의된 Resource 이름으로 등록된다. kube-scheduler는 기본적으로 `NodeResourcesFit` Filter Plugin에서 Pod가 요청한 Resource와 Node의 Allocatable을 비교하여 Resource가 부족한 Node를 걸러낸다. 그런데 Accelerator의 Memory 크기와 Core 사용률을 요청하는 Resource는 Node의 Allocatable에 등록되지 않기 때문에, kube-scheduler가 그대로 비교하면 모든 Node가 Resource 부족으로 탈락한다. 따라서 `ignoredByScheduler: true`로 kube-scheduler가 이 Resource들을 비교하지 않도록 하고, Accelerator별 할당 내역을 알고 있는 Scheduler Extender가 Accelerator의 가용량 확인을 담당하도록 만든다.
 
 #### 1.3.1. Scheduling 정책
 

@@ -6,6 +6,30 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-14 1.6을 소제목 2개로 분리 + 문단 재배열** (사용자 "내용이 왔다갔다" 피드백, KR/EN 동시, 미커밋):
+  1.6.1 GPU 장애 감지(감지 원리 → App 오류 Xid 무시(괄호로 Xid 공식 명칭 추가) → 환경 변수 → 구독 실패 보수 동작) /
+  1.6.2 Unhealthy 상태 처리(두 곳 반영 — kubelet Unhealthy Device + register Annotation health:false, 소스로 검증
+  server.go ListAndWatch, device.go CardNotHealth → 복구 경로 없음). 반영 문단이 감지 문단들 사이에 끼어 있던 것을 처리 쪽으로 이동.
+- **2026-12-14 1.7을 소제목 2개로 분리** (사용자 제안, KR/EN 동시, 미커밋): 1.7.1 vGPU Resource 프로비저닝
+  (문제 + [File 10] NodeOverlay + Karpenter 판단 2문단 — Allocatable 주제로 묶임) / 1.7.2 MIG Mode 사전 활성화
+  (Ampere 문단, 선두 "또한" 제거). Karpenter 판단 문단은 사용자 이해 실패 피드백으로 2단계 판단(기존 Node 비교 → 신규
+  프로비저닝) 순서로 먼저 재서술한 뒤 분리함.
+- **2026-12-14 1.7에 Karpenter-HAMi 불일치 동작 2문단 추가** (사용자와 교착 가능성 논의 후 "쉽게 풀어 추가" 요청,
+  KR/EN 동시, 미커밋): ① HAMi Node Allocatable에는 nvidia.com/gpu만 등록(gpumem/gpucores 없음 — step6 node dump로 실측 확인,
+  HAMi#2839가 노출 요청 이슈) → gpumem 요청 Pod는 기존 Node 수용 불가 판정 → 항상 신규 Node 프로비저닝 → 파편화여도
+  Pending 고착 없음, 대신 과잉 Node 가능 ② 반대로 nvidia.com/gpu만 요청하는 Pod는 Karpenter가 "자리 있음" 오판으로
+  scale-up을 안 해 Pending 잔류 가능 (업스트림 미해결: kubernetes-sigs/karpenter#2030, aws#7265).
+  NodeOverlay 문단과 Ampere 문단 사이에 배치.
+- **2026-12-13 1.7을 NodeOverlay 중심으로 축소** (사용자 요청, KR/EN 동시, 미커밋): 도입 문단(두 가지 사전 작업) 제거,
+  [Shell 7](MIG 꺼진 Node 할당 실패 실측)과 [Shell 8](userData 재부팅 실측) + 상세 문단(SetMigMode pending, Fabric Manager,
+  재부팅 Loop 방지, EC2 gpu-reset 거부) 전부 삭제. Ampere MIG 활성화는 한 문단으로 — "userData나 AMI에 포함한 부팅 Script가
+  nvidia-smi -mig 1 후 1회 재부팅, Hopper부터 불필요". 사용자가 "AMI에 켜놓기만"을 제안했으나 MIG Mode는 GPU Hardware 상태라
+  AMI에 담기지 않고 새 Instance는 항상 꺼진 채 시작하므로(실측 확인) 재부팅 포함 서술로 설득·합의. 실측 dump는 dumps/mig
+  step1/step2/step5에 보존. 본문 Shell은 1~6만 남음.
+- **2026-12-13 1.6 GPU Health Check를 친절한 서술로 재작성** (사용자 "Xid 모르는 독자 기준으로", KR/EN 동시, 미커밋):
+  3문단 → 5문단. ① Xid 정의를 문장으로 풀고(Driver가 남기는 오류 번호, 번호마다 원인 정의) Critical Event → Unhealthy →
+  할당 차단 흐름으로 서술 ② 구독 실패 시 보수 동작을 이유와 함께 별도 문단으로 ③ App 오류 Xid 무시의 이유(정상 GPU 보호)
+  추가 ④ 환경 변수 조정 분리 ⑤ 복구 경로 없음 + "종료하거나 다른 Node로 옮기지 않는다"로 확장. 사실 추가 없음(기존 검증 내용 재서술).
 - **2026-12-13 [Figure 6]/[Figure 7] MIG Instance 배치도 추가** (사용자 "배치 시각화를 Figure 4 스타일로", KR/EN 동시, 미커밋):
   gen_mig_placement.py 신규 — [Figure 4] PNG에서 추출한 팔레트(2g 분홍, 3g 하늘, 1g 라벤더, Idle 회색, 제목 연두)로
   동일 스타일 생성. [Figure 6](mig-config8-placement.png) = [Shell 5] 앞, Config 8 배치 한 행(Slice index 포함).
