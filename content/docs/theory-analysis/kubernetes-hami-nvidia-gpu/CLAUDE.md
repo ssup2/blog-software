@@ -6,6 +6,38 @@ kubernetes-hami(HAMi 자체, 벤더 중립 구조) 문서의 NVIDIA 상세 글�
 
 ## 문서 구성 및 상태
 
+- **2026-12-13 [Figure 6]/[Figure 7] MIG Instance 배치도 추가** (사용자 "배치 시각화를 Figure 4 스타일로", KR/EN 동시, 미커밋):
+  gen_mig_placement.py 신규 — [Figure 4] PNG에서 추출한 팔레트(2g 분홍, 3g 하늘, 1g 라벤더, Idle 회색, 제목 연두)로
+  동일 스타일 생성. [Figure 6](mig-config8-placement.png) = [Shell 5] 앞, Config 8 배치 한 행(Slice index 포함).
+  [Figure 7](mig-realloc-placement.png) = [Shell 6] 앞, 4단계 행(Config 8 → 삭제(Idle ×2) → 2g-c 생성(reused) →
+  1g ×2 생성) + 좌측 단계 label. 각 선행 설명 문단 끝에 참조 문장 추가.
+- **2026-12-13 Profile 선택 예시를 40GB 기준으로 통일** (사용자 "테스트는 40GB인데 예시만 80GB" 지적, KR/EN 동시, 미커밋):
+  1.5.3 첫 문단의 A100 80GB allowlist 예시(1g.10gb 등)를 40GB(1g.5gb, 2g.10gb, 3g.20gb, 4g.20gb, 7g.40gb)로 교체 —
+  8000MiB 최소 수용 = 2g.10gb, [File 7]의 preference는 "2g.20gb" → "3g.20gb"로 변경해 override 예시 유지.
+  이제 1.5 전체가 실측 환경(p4d.24xlarge, A100-SXM4-40GB)과 같은 40GB 기준. 80GB 모델은 p4de.24xlarge로 별개.
+- **2026-12-13 [Figure 4] A100 40GB MIG Profile 조합표 추가** (사용자 제공 images/mig-a100-profile.png, KR/EN 동시, 미커밋):
+  1.5.3의 위치 제약 문단 앞에 삽입하고 설명을 2문단으로 보강 — ① 행=유효 조합, 열=Memory Slice, 시작 위치 제약(기존 내용)
+  ② 큰 Profile일수록 자리가 적음(7g 전체, 4g 왼쪽 절반 고정), 남은 Slice가 시작 위치와 안 맞으면 N/A(마지막 Slice는
+  1g.5gb가 위치 7에서 시작 불가라 버려짐), 결론을 "이후 Profile과 GPU 활용도를 함께 제한"으로 확장.
+  기존 Dynamic MIG Allocation 그림은 [Figure 5]로 재번호(캡션 + 본문 참조 2곳).
+- **2026-12-13 mig-profile-preference를 [File 7]로 이동, [File 8]/[File 9]에서 제거** (사용자 "File 7에 넣고 아래는 빼고,
+  File 7 Annotation은 개조식으로", KR/EN 동시, 미커밋): [File 7]에 preference "2g.20gb"(80GB allowlist 기준) 추가,
+  1.5.2의 Annotation 산문 설명을 개조식 2항목(vgpu-mode, mig-profile-preference)으로 전환, 1.5.3의 [File 7] 예시 문장을
+  "1g.10gb로도 수용되지만 preference로 2g.20gb 선택"으로 갱신(preference 동작의 실예시 겸함).
+  [File 8]/[File 9]와 manifests 6개에서 preference 제거 — gpumem이 이미 같은 Profile을 결정해 선택 결과 불변
+  (9000→2g.10gb, 19000→3g.20gb, 4500→1g.5gb). 실측 당시 Pod에는 preference가 있었으나 [Shell 5]/[Shell 6] 출력
+  (hami.io/ Annotation, env, log)에는 나타나지 않아 출력과 어긋나지 않음.
+- **2026-12-13 Scheduling을 1.5.3 별도 절로 분리** (사용자 제안 "스케줄링이라는 별도 항목으로", AskUserQuestion으로 확정,
+  KR/EN 동시, 미커밋): 최종 1.5 구성 = 1.5.1 vs NVIDIA Device Plugin / 1.5.2 요청 / **1.5.3 MIG Instance Scheduling**
+  (Profile 선택, 위치 제약, 선택 기준 3개 개조식, 예시 — Scheduler가 "무엇을 어디에"를 정하는 로직) / **1.5.4 할당**
+  ([Figure 4] 4단계 + [File 8]/[Shell 5] Config 8 실측 — 예약이 Instance로 만들어지는 파이프라인) / **1.5.5 재할당**.
+  1.7 상호참조 2곳 재갱신("1.5.4와 1.5.5의", "[Shell 5]는 1.5.4, [Shell 6]은 1.5.5").
+- **2026-12-13 1.5.3 위치 선택 알고리즘 문단을 개조식으로 풀어 재서술** (사용자 "두 절반 표현 어색, 풀어 설명", KR/EN 동시,
+  미커밋): mig_topology.go의 migPlacementScore 순서를 따라 3기준 개조식으로 — ① 빈 영역 보존(emptyRegions 최대화)
+  ② 영역 용도 구분(zoneMismatch — 영역 전체 크기 Profile은 시작 위치가 적은 reserved 영역에, A100 40GB는 뒤쪽이 3g용.
+  reserved = placement 수가 적은 영역: 앞 8 vs 뒤 5) ③ 바깥쪽부터 채우기(edgeDistance — 경계에서 먼 쪽 우선).
+  "두 절반" → "앞쪽 영역(0~3)/뒤쪽 영역(4~7)". 예시도 2g 2개 → 0, 2 배치 + 뒤쪽 보존으로 풀고, 4g.20gb 불가는
+  "위치 제약 안에서만 보존 가능"으로 재서술 — Config 8 실측(2g 0, 2 / 3g 4)과 일치.
 - **2026-12-13 [Shell 5]/[Shell 6] 재실측 — Pod별 Annotation+환경 변수, 재사용/회수 시나리오 보강** (사용자 요청
   "[Shell 2]처럼 annotation과 env를 파드별로 + mig-2g-b도 표시", "재할당은 2g-a/2g-b 삭제 → 2g-c + 1g-a/1g-b 생성으로",
   KR/EN 동시, 미커밋): alpha-kr-dev에서 전체 재실측(step6-perpod-config8, step7-perpod-realloc, GPU-a7e8ab2b 기준).

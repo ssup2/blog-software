@@ -4,7 +4,6 @@ metadata:
   name: mig-2g-c
   annotations:
     nvidia.com/vgpu-mode: "mig"
-    nvidia.com/mig-profile-preference: "2g.10gb"
     hami.io/gpu-scheduler-policy: "binpack"
 spec:
   nodeSelector:

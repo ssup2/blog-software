@@ -464,7 +464,8 @@ kind: Pod
 metadata:
   name: mig-pod
   annotations:
-    nvidia.com/vgpu-mode: "mig"  # fix the vGPU to MIG Mode nodes
+    nvidia.com/vgpu-mode: "mig"                   # fix the vGPU to MIG Mode nodes
+    nvidia.com/mig-profile-preference: "3g.20gb"  # prefer this profile over smaller ones
 spec:
   containers:
   - name: cuda
@@ -478,19 +479,32 @@ spec:
 
 [File 7]은 8000MiB의 Memory를 갖는 MIG Instance 두 개를 요청하는 Pod의 예제를 나타내고 있다. `nvidia.com/gpu`를 2 이상으로 지정하면 하나의 Container가 다수의 MIG Instance를 할당받으며, `nvidia.com/gpumem`은 Container 전체가 아니라 vGPU 하나에 적용되기 때문에 vGPU마다 요청한 Memory를 수용하는 MIG Profile이 하나씩 선택된다.
 
-MIG Profile은 Memory 크기만으로 선택되기 때문에 `nvidia.com/gpucores` 요청은 이용되지 않으며, 할당 내역에는 요청 값 대신 선택된 Profile의 Memory 크기와 Core 값이 기록된다. 특정 Profile을 선호하는 경우에는 Pod의 `nvidia.com/mig-profile-preference` Annotation에 `migProfileAllowlist`에 정의된 Profile 이름이나 `4g` 같은 Slice 접두사를 지정하며, 지정한 Profile이 Memory 크기를 수용하면 더 작은 Profile보다 먼저 선택된다. `nvidia.com/vgpu-mode` Annotation은 vGPU가 할당될 Mode를 고정하는 Annotation이며, 생략하면 HAMi Scheduler가 `mig` Node와 `hami-core` Node를 하나의 vGPU Pool로 취급하여 조건을 만족하는 Node를 자유롭게 선택한다.
+MIG Profile은 Memory 크기만으로 선택되기 때문에 `nvidia.com/gpucores` 요청은 이용되지 않으며, 할당 내역에는 요청 값 대신 선택된 Profile의 Memory 크기와 Core 값이 기록된다. [File 7]의 두 Annotation은 각각 다음의 역할을 담당한다.
 
-#### 1.5.3. MIG Instance 할당
+* `nvidia.com/vgpu-mode` : vGPU가 할당될 Mode를 고정한다. 생략하면 HAMi Scheduler가 `mig` Node와 `hami-core` Node를 하나의 vGPU Pool로 취급하여 조건을 만족하는 Node를 자유롭게 선택한다.
+* `nvidia.com/mig-profile-preference` : 선호하는 MIG Profile을 지정한다. `migProfileAllowlist`에 정의된 Profile 이름이나 `4g` 같은 Slice 접두사를 쓸 수 있으며, 지정한 Profile이 요청한 Memory 크기를 수용하면 더 작은 Profile보다 먼저 선택된다.
 
-HAMi Scheduler는 `migProfileAllowlist` 설정에 GPU 모델별로 정의된 MIG Profile 중에서, Pod가 `nvidia.com/gpumem` 또는 `nvidia.com/gpumem-percentage`로 요청한 Memory 크기를 수용하는 가장 작은 Profile을 선택한다. 예를 들어 A100 80GB GPU에는 `1g.10gb`, `2g.20gb`, `3g.40gb`, `4g.40gb`, `7g.79gb` Profile이 정의되어 있어 [File 7]의 Pod에는 vGPU마다 `1g.10gb`가 선택된다.
+#### 1.5.3. MIG Instance Scheduling
 
-MIG Instance는 GPU의 Memory Slice 위에 생성되며, MIG Profile마다 생성할 수 있는 시작 위치가 정해져 있다. 예를 들어 A100 40GB GPU는 8개의 Slice를 가지며, `1g.5gb`는 0부터 6까지, `2g.10gb`는 0, 2, 4, `3g.20gb`는 0, 4에서 시작할 수 있고, `4g.20gb`와 `7g.40gb`는 0에서만 시작할 수 있다. 따라서 먼저 생성된 MIG Instance의 위치가 이후에 생성할 수 있는 MIG Profile을 제한한다.
+{{< figure caption="[Figure 4] A100 40GB MIG Profile" src="images/mig-a100-profile.png" width="800px" >}}
 
-HAMi Scheduler는 HAMi Device Plugin이 NVML로 조회하여 등록한 위치 목록 중에서, GPU를 두 절반으로 나누어 작은 Profile은 한쪽 절반의 바깥쪽부터 채우고 다른 절반은 절반 크기의 Profile을 위해 비워 두는 방향으로 위치를 선택한다. 예를 들어 빈 A100 40GB GPU에 `1g.5gb`나 `2g.10gb`를 먼저 생성하면 위치 0에 배치되기 때문에 이후에도 위치 4에 `3g.20gb`를 생성할 수 있지만, 위치 0에서만 시작할 수 있는 `4g.20gb`는 생성할 수 없다.
+HAMi Scheduler는 `migProfileAllowlist` 설정에 GPU 모델별로 정의된 MIG Profile 중에서, Pod가 `nvidia.com/gpumem` 또는 `nvidia.com/gpumem-percentage`로 요청한 Memory 크기를 수용하는 가장 작은 Profile을 선택한다. [Figure 4]는 A100 40GB GPU에 정의된 `1g.5gb`, `2g.10gb`, `3g.20gb`, `4g.20gb`, `7g.40gb` Profile로 구성할 수 있는 조합을 나타내고 있으며, 각 행이 하나의 유효한 조합이고 각 열이 Memory Slice 하나에 해당한다.
 
-{{< figure caption="[Figure 4] Dynamic MIG Allocation Process" src="images/hami-nvidia-dynamic-mig.png" width="900px" >}}
+MIG Instance는 GPU의 Memory Slice 위에 생성되며, MIG Profile마다 생성할 수 있는 시작 위치가 정해져 있다. A100 40GB GPU는 8개의 Slice를 가지며, `1g.5gb`는 0부터 6까지, `2g.10gb`는 0, 2, 4, `3g.20gb`는 0, 4에서 시작할 수 있고, `4g.20gb`와 `7g.40gb`는 0에서만 시작할 수 있다. 조합표에서 `7g.40gb`는 GPU 전체를 차지하고 `4g.20gb`는 항상 왼쪽 절반에 위치하는 것처럼, 큰 Profile일수록 놓일 수 있는 자리가 적다. 또한 남은 Slice가 어떤 Profile의 시작 위치와도 맞지 않으면 N/A로 남아 이용할 수 없는데, 마지막 Slice 하나만 남은 경우 `1g.5gb`가 위치 7에서 시작할 수 없기 때문에 빈 Slice로 버려진다. 따라서 먼저 생성된 MIG Instance의 위치가 이후에 생성할 수 있는 MIG Profile과 GPU의 활용도를 함께 제한한다.
 
-[Figure 4]는 Dynamic MIG의 할당 과정을 나타내고 있다.
+HAMi Scheduler는 HAMi Device Plugin이 NVML로 조회하여 등록한 위치 목록 중에서 큰 MIG Profile이 들어갈 자리를 최대한 보존하는 위치를 선택한다. 이를 위해서 Slice 전체를 앞쪽 영역과 뒤쪽 영역으로 나누어 관리하며, A100 40GB GPU에서는 위치 0부터 3까지가 앞쪽 영역, 4부터 7까지가 뒤쪽 영역이 된다. 위치 후보에는 다음의 기준이 순서대로 적용된다.
+
+* **빈 영역 보존** : 완전히 비어 있는 영역이 더 많이 남는 위치를 우선하여, 이미 이용 중인 영역 안에 자리가 있으면 빈 영역을 새로 이용하지 않는다.
+* **영역 용도 구분** : 영역 전체를 차지하는 크기의 Profile은 시작할 수 있는 위치가 더 적은 영역에 배치하고, 그보다 작은 Profile은 반대쪽 영역에 배치한다. A100 40GB GPU에서는 뒤쪽 영역이 `3g.20gb`를 위해 비워진다.
+* **바깥쪽부터 채우기** : 같은 영역 안에서는 두 영역이 맞닿는 경계에서 먼 바깥쪽부터 채워서, 경계 주변에 연속된 빈 Slice를 남긴다.
+
+예를 들어 빈 A100 40GB GPU에 `2g.10gb` 2개를 차례로 생성하면 두 Instance는 앞쪽 영역의 바깥쪽부터 위치 0과 2에 배치되고, 뒤쪽 영역이 통째로 비어 있기 때문에 이후에도 위치 4에 `3g.20gb`를 생성할 수 있다. 다만 이러한 보존은 위치 제약 안에서만 가능하기 때문에, 위치 0에서만 시작할 수 있는 `4g.20gb`는 작은 Profile이 위치 0을 차지하면 생성할 수 없다.
+
+#### 1.5.4. MIG Instance 할당
+
+{{< figure caption="[Figure 5] Dynamic MIG Allocation Process" src="images/hami-nvidia-dynamic-mig.png" width="900px" >}}
+
+[Figure 5]는 Scheduling으로 선택된 MIG Instance가 Pod에 할당되기까지의 과정을 나타내고 있다. HAMi Scheduler와 HAMi Device Plugin은 직접 통신하지 않고 Pod의 Annotation을 매개로 예약 내역을 주고받으며, 전체 할당은 다음의 순서로 진행된다.
 
 1. HAMi Scheduler는 선택한 MIG Profile과 생성할 물리 위치를 예약하여 Pod의 `hami.io/vgpu-mig-allocations` Annotation에 기록한다.
 2. Pod가 Bind된 Node의 kubelet은 HAMi Device Plugin에게 `Allocate()` gRPC 요청을 전송한다.
@@ -505,7 +519,6 @@ metadata:
   name: mig-2g-a
   annotations:
     nvidia.com/vgpu-mode: "mig"                   # fix the vGPU to MIG Mode nodes
-    nvidia.com/mig-profile-preference: "2g.10gb"  # prefer this profile over smaller ones
     hami.io/gpu-scheduler-policy: "binpack"       # gather the three pods onto the same GPU
 spec:
   containers:
@@ -524,7 +537,6 @@ metadata:
   name: mig-2g-b
   annotations:
     nvidia.com/vgpu-mode: "mig"
-    nvidia.com/mig-profile-preference: "2g.10gb"
     hami.io/gpu-scheduler-policy: "binpack"
 spec:
   containers:
@@ -543,7 +555,6 @@ metadata:
   name: mig-3g
   annotations:
     nvidia.com/vgpu-mode: "mig"
-    nvidia.com/mig-profile-preference: "3g.20gb"
     hami.io/gpu-scheduler-policy: "binpack"
 spec:
   containers:
@@ -556,7 +567,9 @@ spec:
         nvidia.com/gpumem: 19000  # covered by 3g.20gb (20GB)
 ```
 
-MIG Mode의 실측은 A100-SXM4-40GB GPU 8장이 장착된 Node에서 수행하며, Node의 프로비저닝과 MIG Mode 활성화는 1.7에서 별도로 다룬다. [File 8]은 하나의 A100 위에 `2g.10gb` 2개와 `3g.20gb` 1개의 MIG Instance 조합을 구성하는 Pod를 나타내고 있다. 기본 Device Scheduling 정책인 `spread`는 vGPU를 서로 다른 GPU에 분산하기 때문에 `binpack` 정책으로 세 Pod의 vGPU를 같은 GPU에 모으며, 위치 선택 알고리즘에 따라서 `2g.10gb`는 위치 0과 2에, `3g.20gb`는 위치 4에 생성된다. 세 Pod가 같은 GPU에 모였는지와 예약된 Profile, 위치는 각 Pod의 `hami.io/vgpu-mig-allocations` Annotation으로 확인하고, 할당 결과는 Container에 주입된 환경 변수와 Pod 안의 `nvidia-smi -L` 출력으로 확인한다.
+MIG Mode의 실측은 A100-SXM4-40GB GPU 8장이 장착된 Node에서 수행하며, Node의 프로비저닝과 MIG Mode 활성화는 1.7에서 별도로 다룬다. [File 8]은 하나의 A100 위에 `2g.10gb` 2개와 `3g.20gb` 1개의 MIG Instance 조합을 구성하는 Pod를 나타내고 있다. 기본 Device Scheduling 정책인 `spread`는 vGPU를 서로 다른 GPU에 분산하기 때문에 `binpack` 정책으로 세 Pod의 vGPU를 같은 GPU에 모으며, MIG Instance Scheduling에 따라서 `2g.10gb`는 위치 0과 2에, `3g.20gb`는 위치 4에 생성된다. [Figure 6]은 이렇게 완성된 Config 8의 MIG Instance 배치를 나타내고 있다.
+
+{{< figure caption="[Figure 6] Config 8 MIG Instance Placement" src="images/mig-config8-placement.png" width="800px" >}}
 
 ```shell {caption="[Shell 5] Config 8 구성 확인"}
 # HAMi annotations recorded on mig-2g-a: 2g.10gb reserved at position 0
@@ -614,7 +627,7 @@ GPU 0: NVIDIA A100-SXM4-40GB (UUID: GPU-a7e8ab2b-5a15-acc1-7d7f-6cb1cd99f4cf)
 
 HAMi Device Plugin이 Container에 주입하는 환경 변수는 `NVIDIA_VISIBLE_DEVICES` 하나이며, 예약된 MIG Instance의 UUID가 담겨 Container가 해당 MIG Device만 바라보게 한다. env 조회에 HAMi-core Mode에서 주입되던 `CUDA_DEVICE`, `GPU_CORE` 변수들을 포함했지만 `NVIDIA_VISIBLE_DEVICES`만 출력되어, `CUDA_DEVICE_MEMORY_LIMIT` 같은 제한 환경 변수가 주입되지 않는 것을 확인할 수 있다. MIG Mode에서는 제한이 Library가 아니라 MIG Instance의 Hardware 격리로 이루어지기 때문에 HAMi-core Library와 제한 환경 변수가 모두 필요 없다. Pod 안의 `nvidia-smi -L`도 환경 변수의 UUID와 일치하는 MIG Device 하나만 보여준다.
 
-#### 1.5.4. MIG Instance 재할당
+#### 1.5.5. MIG Instance 재할당
 
 Pod가 종료되어도 MIG Instance는 바로 제거되지 않고 Idle 상태로 남으며, 같은 위치에 같은 크기의 MIG Instance가 다시 예약되면 HAMi Device Plugin은 새로 생성하지 않고 Idle 상태의 MIG Instance를 재사용한다. 같은 Profile이 다시 요청될 때 MIG Instance를 제거하고 다시 생성하는 Overhead를 줄이기 위해서이며, 재사용되는 MIG Instance는 MIG UUID도 그대로 유지된다. HAMi Device Plugin은 5초 주기로 실행 중인 Pod의 `hami.io/vgpu-mig-allocations` Annotation과 자신이 관리하는 MIG Instance를 비교하여, 이용하는 Pod가 없는 MIG Instance를 Idle 상태로 전환한다.
 
@@ -628,7 +641,6 @@ metadata:
   name: mig-2g-c
   annotations:
     nvidia.com/vgpu-mode: "mig"
-    nvidia.com/mig-profile-preference: "2g.10gb"
     hami.io/gpu-scheduler-policy: "binpack"
 spec:
   containers:
@@ -647,7 +659,6 @@ metadata:
   name: mig-1g-a
   annotations:
     nvidia.com/vgpu-mode: "mig"
-    nvidia.com/mig-profile-preference: "1g.5gb"
     hami.io/gpu-scheduler-policy: "binpack"
 spec:
   containers:
@@ -666,7 +677,6 @@ metadata:
   name: mig-1g-b
   annotations:
     nvidia.com/vgpu-mode: "mig"
-    nvidia.com/mig-profile-preference: "1g.5gb"
     hami.io/gpu-scheduler-policy: "binpack"
 spec:
   containers:
@@ -679,7 +689,9 @@ spec:
         nvidia.com/gpumem: 4500
 ```
 
-[File 9]는 `mig-2g-a`와 `mig-2g-b` Pod를 삭제한 후 적용하는 `2g.10gb` Pod 1개와 `1g.5gb` Pod 2개를 나타내고 있다. 삭제된 두 Pod의 `2g.10gb` Instance는 위치 0과 2에 Idle 상태로 남는다. 먼저 생성하는 `mig-2g-c`는 위치 0에 예약되어 같은 위치에 같은 크기로 남아 있는 Idle Instance를 재사용하는 경우를 확인하고, 이어서 생성하는 `1g.5gb` Pod 2개는 위치 2의 Idle Instance와 겹쳐 회수한 후 새로 생성하는 경우를 확인한다.
+[File 9]는 `mig-2g-a`와 `mig-2g-b` Pod를 삭제한 후 적용하는 `2g.10gb` Pod 1개와 `1g.5gb` Pod 2개를 나타내고 있다. 삭제된 두 Pod의 `2g.10gb` Instance는 위치 0과 2에 Idle 상태로 남는다. 먼저 생성하는 `mig-2g-c`는 위치 0에 예약되어 같은 위치에 같은 크기로 남아 있는 Idle Instance를 재사용하는 경우를 확인하고, 이어서 생성하는 `1g.5gb` Pod 2개는 위치 2의 Idle Instance와 겹쳐 회수한 후 새로 생성하는 경우를 확인한다. [Figure 7]은 이 과정에서 단계별로 변화하는 MIG Instance 배치를 나타내고 있다.
+
+{{< figure caption="[Figure 7] MIG Instance Placement with Idle Reuse and Reclaim" src="images/mig-realloc-placement.png" width="800px" >}}
 
 ```shell {caption="[Shell 6] Idle MIG Instance 재사용과 회수"}
 # Replace both 2g.10gb pods with one 2g.10gb pod and two 1g.5gb pods
@@ -721,7 +733,7 @@ Xid `13`, `31`, `43`, `45`, `68`, `109`는 GPU 장애가 아닌 Application 오�
 
 ### 1.7. EKS Karpenter 환경 구성
 
-1.5.3과 1.5.4의 MIG Mode Test는 MIG Mode가 켜진 Node를 전제로 하는데, Karpenter로 GPU Node를 프로비저닝하는 EKS 환경에서는 그 Node를 준비하기 위한 두 가지 사전 작업이 필요하다. 하나는 vGPU Resource만 요청하는 Pod으로도 Node가 프로비저닝되도록 하는 것이고, 다른 하나는 Node 부팅 시점에 GPU의 MIG Mode를 켜 두는 것이다.
+1.5.4와 1.5.5의 MIG Mode Test는 MIG Mode가 켜진 Node를 전제로 하는데, Karpenter로 GPU Node를 프로비저닝하는 EKS 환경에서는 그 Node를 준비하기 위한 두 가지 사전 작업이 필요하다. 하나는 vGPU Resource만 요청하는 Pod으로도 Node가 프로비저닝되도록 하는 것이고, 다른 하나는 Node 부팅 시점에 GPU의 MIG Mode를 켜 두는 것이다.
 
 Karpenter는 Pending Pod의 Resource 요청을 Instance Type의 capacity와 비교하여 Node를 프로비저닝하는데, `nvidia.com/gpumem` 같은 HAMi의 확장 Resource는 Karpenter가 모르는 Resource이기 때문에 이를 요청하는 Pod만으로는 Node 생성이 시작되지 않는다 (`no instance type has enough resources`).
 
@@ -773,7 +785,7 @@ reboot   system boot  6.12.115-140.210 Mon Nov 23 16:50   still running
 reboot   system boot  6.12.115-140.210 Mon Nov 23 16:49 - 16:50  (00:01)
 ```
 
-[Shell 8]은 위의 userData Script가 적용된 Node를 나타내고 있다. Instance는 16:49에 최초로 부팅되어 user script가 MIG Mode를 켜고 재부팅하였고, 16:50에 다시 부팅되면서 8장의 GPU가 모두 `Enabled`로 활성화되었다. 이 Node에서는 [Shell 7]의 할당 실패 없이 MIG Instance 요청 Pod가 곧바로 배치되어, 1.5.3의 [Shell 5]와 1.5.4의 [Shell 6] Test를 수행할 수 있다.
+[Shell 8]은 위의 userData Script가 적용된 Node를 나타내고 있다. Instance는 16:49에 최초로 부팅되어 user script가 MIG Mode를 켜고 재부팅하였고, 16:50에 다시 부팅되면서 8장의 GPU가 모두 `Enabled`로 활성화되었다. 이 Node에서는 [Shell 7]의 할당 실패 없이 MIG Instance 요청 Pod가 곧바로 배치되어, 1.5.4의 [Shell 5]와 1.5.5의 [Shell 6] Test를 수행할 수 있다.
 
 ## 2. 참조
 
