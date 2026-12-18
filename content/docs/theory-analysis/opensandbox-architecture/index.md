@@ -141,6 +141,7 @@ $ curl -sN -X POST http://127.0.0.1:18081/command \
     -H "OpenSandbox-Ingress-To: 3a81e698-c425-4450-a552-84771f459fd5-44772" \
     -H "OpenSandbox-Secure-Access: oWRiq7Am4ylQ0rUES_rixDcjrHVVsSvD" \
     -H "Content-Type: application/json" -d '{"command": "python3 -c \"print(21 * 2)\""}'
+# SSE event stream emitted by execd inside the sandbox pod
 {"type":"init","text":"0f298014353642e1a7e4bee8aa3ec1d6","timestamp":1796889165431}
 {"type":"ping","text":"pong","timestamp":1796889165432}
 {"type":"stdout","text":"42\n","timestamp":1796889165443}
@@ -310,6 +311,21 @@ $ kubectl -n addon-opensandbox exec opensandbox-alpha-kr-dev-opensandbox-node-ag
 경로의 최상위가 Pod가 아니라 `sandbox_id`인 이유는 Sandbox와 Pod가 1:1이 아니기 때문이다. Pause/Resume은 Pod를 제거하고 재생성하는 방식이기 때문에 하나의 Sandbox가 수명 동안 여러 Pod를 거치며, 세대가 바뀐 Pod의 기록은 `pod_uid`와 `generation`으로 구분되어 같은 `sandbox_id` 아래에 모인다. Pool의 Pre-Warmed Pod는 생성 시점에는 소유 Sandbox가 정해지지 않기 때문에 할당 전까지 수집에서 제외되고, 할당된 이후부터 해당 Sandbox의 기록으로 수집된다. Fast Sandbox의 VM Console 출력은 Container Log가 아니기 때문에 Pod 기준 수집 체계로는 모을 수 없는 기록이다.
 
 조회 관점에서도 기준은 `sandboxId`이다. API를 이용하는 Tenant에게 Pod 이름은 노출되지 않기 때문에 감사 질의는 sandboxId로 들어오며, Pod 기준으로 적재하면 조회 시점에 Sandbox와 Pod의 매핑을 역추적해야 하지만 그 매핑은 Pod 종료 후 Kubernetes에 남지 않는다. sandboxId 기준 적재는 이 조각 맞추기를 적재 시점에 미리 끝내두는 설계이다.
+
+### 1.7. Telemetry
+
+OpenSandbox의 Metric 경로는 Prometheus가 수집해가는 `/metrics` Endpoint가 아니라 **OpenTelemetry OTLP Push**를 기준으로 설계되어 있다. 각 Component가 설정된 OTLP Endpoint로 Metric을 직접 내보내며, Sandbox Pod 내부의 execd도 Server를 거치지 않고 직접 내보낸다. execd는 OTLP Endpoint가 설정되지 않은 경우 `HOST_IP` 환경변수, `/etc/hostinfo`, `sandbox.host.local` 순서로 Node 주소를 탐색하여 내보내기 때문에, Node마다 OpenTelemetry Collector를 두는 DaemonSet 구성을 전제로 한다. Controller가 내보내는 용량 Gauge도 controller-runtime의 `/metrics` Endpoint가 아니라 같은 OTLP 경로로만 노출된다.
+
+실행과 용량 관점의 핵심 Metric은 다음과 같다.
+
+* `execd.execution.duration` : Sandbox 내부 실행의 소요시간 Histogram이다. 실행 경로를 나타내는 `operation` Label은 `run_code`, `run_command`, `run_in_session` 값을 가지며, `result` Label은 `success`와 `failure`로 구분된다.
+* `execd.system.*` : Sandbox의 Process 수, CPU, Memory, Network 사용량 Gauge와 OOM Kill Counter이다. Node나 Pod 외부에서 관측하는 값이 아니라 execd가 Sandbox의 cgroup을 직접 읽는 값이다.
+* `controller.pool.pods` : Pool의 Pod 수를 `state` Label의 `total`, `allocated`, `available`, `updated`로 구분하는 Gauge이다. Sandbox에게 할당된 Pod와 할당 대기 중인 Pod가 구분되기 때문에 Pool의 포화도를 보여준다.
+* `controller.batchsandbox.count` : BatchSandbox의 수를 Phase와 할당 방식 별로 구분하는 Gauge이다.
+
+Metric에서 주목할 부분은 실행한 명령어 본문이 어떤 Label에도 포함되지 않는다는 점이다. 명령어는 무한에 가까운 Cardinality를 가지며 Secret이 포함될 수 있기 때문에, "무엇을 실행했는가"는 Metric이 아니라 [Shell 6]과 같이 Node Agent가 적재하는 execd의 `command: received` 로그로 추적하는 구조이다. `result` Label의 `failure`는 Platform 오류뿐만 아니라 사용자 Code가 0이 아닌 Exit Code로 종료한 경우도 포함하기 때문에, Platform 장애 신호가 아니라 사용량의 경향 지표에 가깝다.
+
+모든 execd Metric에는 `sandbox_id` 속성이 붙는데, Sandbox는 수명이 짧기 때문에 Collector에서 집계하지 않으면 단명 시계열이 Sandbox 수만큼 쌓인다. 한편 execd는 Trace를 내보내지 않기 때문에, Client에서 Server와 Gateway를 거쳐 Sandbox에 도달하는 분산 Trace를 구성해도 실제 실행 구간은 Span 없이 비게 되며, 실행 시간은 `execd.execution.duration`의 집계로만 관측된다.
 
 ## 2. 참조
 

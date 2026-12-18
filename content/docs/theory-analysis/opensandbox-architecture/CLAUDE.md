@@ -16,6 +16,17 @@ sandbox-istio-egress-hardening-notes.md)은 본문이 아닌 참고 자료.
 
 ## 문서 구성 및 상태
 
+- **2026-12-18 1.7 Telemetry 섹션 신설** (사용자 요청 "오늘 확인한 내용 반영", KR/EN 동시): OTLP Push 모델(execd 직접 push,
+  Node IP 폴백 HOST_IP → /etc/hostinfo → sandbox.host.local, Controller 용량 Gauge도 OTLP 전용), 핵심 Metric 4종
+  (`execd.execution.duration` operation/result, `execd.system.*`, `controller.pool.pods` state 4종, `controller.batchsandbox.count`),
+  명령어 본문은 Label 미포함([Shell 6] 로그로 추적), failure는 사용자 Code 실패 포함, sandbox_id Cardinality, execd는 Trace 미제공.
+  **모든 내용 v1.2.1(release/1.2.1-rc.2 브랜치) 기준으로 검증** — run_isolated operation과 disk 게이지는 1.2.1에 없어 제외,
+  pool capacity bounds(poolMin/poolMax) Metric은 상류 미존재(ssup2 PR #3838 오픈 상태)라 본문 미기재. Shell 실측 없는 서술 섹션.
+  같은 날 dev 클러스터에서 execd 로그 4줄(http: POST /command, command: received, sse: OnExecuteInit/Complete) 직접 재확인 —
+  [Shell 6] 기존 서술과 일치, 본문 변경 없음.
+- **2026-12-17 [Shell 1] SSE 출력 위에 출처 주석 추가** (사용자 요청, KR/EN 동시, 미커밋): `POST /command`의 SSE 출력
+  4줄(init/ping/stdout/execution_complete) 위에 `# SSE event stream emitted by execd inside the sandbox pod` 주석 —
+  이벤트 생성 주체가 Gateway가 아닌 execd임을 명시 ([Shell 6]의 execd `sse: OnExecuteInit/Complete write` 로그가 근거).
 - **2026-12-11 [Shell 1~6] 모든 명령어에 영문 주석 추가** (사용자 요청, KR/EN 동시, 미커밋): 명령어 18개 각각의 위에
   `# ...` 한 줄 주석 (kubernetes-hami 글 [Shell 2] webhook 주석과 같은 영문 스타일). 출력은 변경 없음.
   이어서 사용자 요청으로 [Shell 5] 맨 앞에 Egress Sandbox 생성 명령 추가 — curl loop Entrypoint(allowed pypi.org / denied

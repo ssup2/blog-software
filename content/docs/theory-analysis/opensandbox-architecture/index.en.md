@@ -142,6 +142,7 @@ $ curl -sN -X POST http://127.0.0.1:18081/command \
     -H "OpenSandbox-Ingress-To: 3a81e698-c425-4450-a552-84771f459fd5-44772" \
     -H "OpenSandbox-Secure-Access: oWRiq7Am4ylQ0rUES_rixDcjrHVVsSvD" \
     -H "Content-Type: application/json" -d '{"command": "python3 -c \"print(21 * 2)\""}'
+# SSE event stream emitted by execd inside the sandbox pod
 {"type":"init","text":"0f298014353642e1a7e4bee8aa3ec1d6","timestamp":1796889165431}
 {"type":"ping","text":"pong","timestamp":1796889165432}
 {"type":"stdout","text":"42\n","timestamp":1796889165443}
@@ -311,6 +312,21 @@ In the stored file, the Exec of [Shell 1] can be queried by its `command_id`, an
 The top of the path is `sandbox_id` rather than the pod because a sandbox and a pod are not 1:1. Since pause/resume removes and recreates pods, one sandbox passes through multiple pods over its lifetime, and the records of each pod generation are distinguished by `pod_uid` and `generation` while gathered under the same `sandbox_id`. Pre-warmed pods in a pool have no owning sandbox at creation time, so they are excluded from collection until allocated and collected as that sandbox's records afterwards. Fast Sandbox VM console output is not a container log at all, so a pod-based collection scheme has no place for it.
 
 The query side is also keyed by `sandboxId`. Pod names are not exposed to tenants using the API, so audit queries arrive with a sandboxId, and storing records per pod would require tracing back the sandbox-to-pod mapping at query time — a mapping that no longer exists in Kubernetes after the pods are gone. Storing per sandboxId is a design that finishes this stitching at ingestion time instead.
+
+### 1.7. Telemetry
+
+The metric path of OpenSandbox is designed around **OpenTelemetry OTLP Push** rather than a `/metrics` endpoint scraped by Prometheus. Each component exports metrics directly to the configured OTLP endpoint, and execd inside the sandbox pod also exports directly without going through the server. When no OTLP endpoint is configured, execd probes the node address in the order of the `HOST_IP` environment variable, `/etc/hostinfo`, and `sandbox.host.local`, so the design assumes a DaemonSet layout with an OpenTelemetry Collector on every node. The capacity gauges exported by the controller are likewise exposed only through the same OTLP path, not through the controller-runtime `/metrics` endpoint.
+
+The key metrics from the execution and capacity perspectives are as follows.
+
+* `execd.execution.duration` : A histogram of execution duration inside the sandbox. The `operation` label indicating the execution path takes the values `run_code`, `run_command`, and `run_in_session`, and the `result` label is divided into `success` and `failure`.
+* `execd.system.*` : Gauges for the sandbox's process count, CPU, memory, and network usage, and an OOM kill counter. These are not values observed from the node or outside the pod, but values execd reads directly from the sandbox's cgroup.
+* `controller.pool.pods` : A gauge that breaks down the pool's pod count by the `state` label into `total`, `allocated`, `available`, and `updated`. Since pods allocated to sandboxes and pods waiting for allocation are distinguished, it shows the saturation of the pool.
+* `controller.batchsandbox.count` : A gauge that breaks down the number of BatchSandboxes by phase and allocation mode.
+
+What stands out in the metrics is that the executed command text is not included in any label. Commands have near-infinite cardinality and may contain secrets, so "what was executed" is traced not through metrics but through execd's `command: received` log stored by the Node Agent as in [Shell 6]. Since `failure` in the `result` label includes not only platform errors but also user code exiting with a non-zero exit code, it is closer to a usage trend indicator than a platform failure signal.
+
+Every execd metric carries the `sandbox_id` attribute, and since sandboxes are short-lived, short-lived time series pile up per sandbox unless aggregated at the collector. Meanwhile, execd does not export traces, so even if a distributed trace is composed from the client through the server and gateway to the sandbox, the actual execution span remains empty, and execution time is observed only through the aggregation of `execd.execution.duration`.
 
 ## 2. References
 
