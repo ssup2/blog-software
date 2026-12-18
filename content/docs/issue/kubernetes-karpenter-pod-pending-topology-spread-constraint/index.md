@@ -1,0 +1,274 @@
+---
+title: Kubernetes Karpenter Pod Pending with Topology Spread Constraint
+draft: true
+---
+
+kubernetes-sigs/karpenter의 Issue #2227 분석과 해결 PR 작업 내용을 바탕으로 정리하였습니다.
+
+## 1. Issue
+
+{{< figure caption="[Figure 1] Topology Spread Constraint 평가시 도달 불가능한 Zone이 카운트되는 시나리오" src="images/issue-scenario.png" width="900px" >}}
+
+**Karpenter**가 Topology Spread Constraint를 평가할때 Pod가 실제로 이용할 수 있는 NodePool의 Zone만이 아니라, Kubernetes Cluster의 모든 NodePool이 생성할 수 있는 모든 Zone을 Topology Domain으로 카운트하는 Issue가 존재한다. [Figure 1]은 Issue가 발생하는 시나리오를 나타내고 있다. `2az` NodePool은 2개의 Zone을, `3az` NodePool은 3개의 Zone을 생성할 수 있고, Pod는 `nodeSelector`를 통해서 `2az` NodePool만 이용할 수 있는 상태이다.
+
+{{< figure caption="[Figure 2] Issue 발생시 Zone, Node, Pod Object 배치 상태" src="images/object-before.png" width="900px" >}}
+
+Pod는 `us-east-1c` Zone에 배치될 수 없지만 Karpenter는 `us-east-1c`를 count 0인 Domain으로 카운트한다. Topology Spread Constraint의 skew는 가장 많이 배치된 Domain과 가장 적게 배치된 Domain의 count 차이인데, `us-east-1c`의 count가 0으로 고정되어 있기 때문에 `us-east-1a`, `us-east-1b`에 Pod가 하나씩 배치된 이후에는 어느 Zone에 배치해도 skew가 `maxSkew: 1`을 초과한다. [Figure 2]는 이때의 실제 Object 배치 상태를 나타내고 있다. `us-east-1a`, `us-east-1b`에 Node와 Pod가 하나씩 배치된 상태에서 Karpenter는 새로운 Node Provisioning을 거부하고, 남은 2개의 Pod는 Pending 상태로 남는다.
+
+```shell {caption="[Shell 1] EKS에서 재현한 Issue 발생시 Karpenter Controller 로그"}
+could not schedule pod ... unsatisfiable topology constraint for topology spread,
+key=topology.kubernetes.io/zone (counts = us-east-1a: 1, us-east-1b: 1, us-east-1c: 0,
+podDomains = topology.kubernetes.io/zone Exists,
+nodeDomains = topology.kubernetes.io/zone In [us-east-1a us-east-1b])
+```
+
+[Shell 1]은 EKS 1.36, Karpenter v1.14.1 환경에서 [Figure 1]의 시나리오를 재현했을때 Karpenter Controller가 출력하는 로그를 나타내고 있다. 4개의 Replica 중에서 2개만 Scheduling되고, 로그의 counts에서 Pod가 도달할 수 없는 `us-east-1c`가 카운트되고 있는것을 확인할 수 있다. kube-scheduler는 `nodeAffinityPolicy: Honor` 정책에 따라서 Pod의 `nodeSelector`, NodeAffinity와 맞지 않는 Node의 Domain을 제외하고 skew를 계산하기 때문에, 동일한 Constraint를 kube-scheduler가 평가할 경우에는 발생하지 않는 Karpenter만의 동작이다.
+
+## 2. Karpenter의 Topology Domain 관리
+
+```go {caption="[Code 1] Upstream main의 TopologyDomainGroup"}
+// TopologyDomainGroup tracks the domains for a single topology. Additionally, it tracks the taints associated with
+// each of these domains. This enables us to determine which domains should be considered by a pod if its
+// NodeTaintPolicy is honor.
+type TopologyDomainGroup map[string][][]v1.Taint
+
+// ForEachDomain calls f on each domain tracked by the topology group. If the taintHonorPolicy is honor, only domains
+// available on nodes tolerated by the provided pod will be included.
+func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, taintHonorPolicy v1.NodeInclusionPolicy, f func(domain string)) {
+	for domain, taintGroups := range t {
+		if taintHonorPolicy == v1.NodeInclusionPolicyIgnore {
+			f(domain)
+			continue
+		}
+		for _, taints := range taintGroups {
+			if err := scheduling.Taints(taints).ToleratesPod(pod); err == nil {
+				f(domain)
+				break
+			}
+		}
+	}
+}
+```
+
+**Topology Domain**은 Topology Spread Constraint가 Pod 수를 세는 단위이며, Topology Key로 지정한 Node Label이 가질 수 있는 값 하나가 Domain 하나에 해당한다. [Figure 1]의 Constraint처럼 Topology Key가 `topology.kubernetes.io/zone`이면 `us-east-1a` 같은 Zone 이름 각각이, `kubernetes.io/hostname`이면 Node 이름 각각이 Domain이 된다. kube-scheduler는 이미 존재하는 Node의 Label 값에서 Domain을 얻지만, Karpenter는 Node가 아직 없는 상태에서 Node Provisioning 여부를 결정해야 하기 때문에 앞으로 생성될 수 있는 Domain을 미리 계산해야 한다.
+
+Karpenter는 이를 위해서 Scheduling Loop마다 `buildDomainGroups()` 함수에서 모든 NodePool과 Instance Type의 Requirements를 순회하며 Topology Key별로 생성 가능한 Domain을 수집하여 **TopologyDomainGroup**을 구성한다. [Code 1]은 Upstream main의 TopologyDomainGroup을 나타내고 있다. Domain을 Key로 두고 해당 Domain을 생성할 수 있는 NodePool들의 Taint 집합만 Value로 추적하는 구조이다.
+
+{{< figure caption="[Figure 3] NodePool별 Taint 집합이 TopologyDomainGroup으로 수집된 결과" src="images/domain-collection.png" width="900px" >}}
+
+[Figure 3]은 [Figure 1]의 시나리오가 TopologyDomainGroup으로 수집된 결과를 나타내고 있다. 두 NodePool이 모두 생성할 수 있는 `us-east-1a`, `us-east-1b`에는 `2az`, `3az` NodePool 양쪽의 Taint 집합이 함께 쌓이고, `3az` NodePool만 생성할 수 있는 `us-east-1c`에는 `3az` NodePool의 Taint 집합만 쌓인다.
+
+```go {caption="[Code 2] TopologyDomainGroup을 구성하는 buildDomainGroups() 함수"}
+func buildDomainGroups(nodePools []*v1.NodePool, instanceTypes map[string][]*cloudprovider.InstanceType) map[string]TopologyDomainGroup {
+	...
+	domainGroups := map[string]TopologyDomainGroup{}
+	for npName, its := range instanceTypes {
+		np := nodePoolIndex[npName]
+		for _, it := range its {
+			// We need to intersect the instance type requirements with the current nodePool requirements.  This
+			// ensures that something like zones from an instance type don't expand the universe of valid domains.
+			requirements := scheduling.NewNodeSelectorRequirementsWithMinValues(np.Spec.Template.Spec.Requirements...)
+			requirements.Add(scheduling.NewLabelRequirements(np.Spec.Template.Labels).Values()...)
+			requirements.Add(it.Requirements.Values()...)
+
+			for topologyKey, requirement := range requirements {
+				if _, ok := domainGroups[topologyKey]; !ok {
+					domainGroups[topologyKey] = NewTopologyDomainGroup()
+				}
+				for _, domain := range requirement.Values() {
+					domainGroups[topologyKey].Insert(domain, np.Spec.Template.Spec.Taints...)
+				}
+			}
+		}
+		...
+	}
+	return domainGroups
+}
+```
+
+[Code 2]는 TopologyDomainGroup을 구성하는 `buildDomainGroups()` 함수를 나타내고 있으며, 지면 관계상 NodePool Index 생성 부분과 Instance Type 없이 NodePool의 Requirements만으로 Domain을 수집하는 뒷부분은 `...`으로 축약하였다. NodePool과 Instance Type의 조합마다 NodePool의 Requirements, Label에 Instance Type의 Requirements를 교집합으로 겹쳐서 해당 조합이 실제로 생성할 수 있는 Domain을 구하고, Topology Key별로 `Insert()` 함수를 호출하여 Domain과 NodePool의 Taint를 등록한다.
+
+이 수집 과정의 어디에도 Pod가 등장하지 않는다는 점이 중요하다. TopologyDomainGroup은 특정 Pod의 도달 가능성과 무관하게 Kubernetes Cluster의 전체 NodePool이 만들 수 있는 Domain의 합집합이 되고, Pod 관점의 필터링은 전적으로 이후의 `ForEachDomain()` 함수에 맡겨진다.
+
+`ForEachDomain()` 함수는 Pod의 skew 계산에 포함할 Domain을 판정하는 함수이며, 판정 결과를 반환값으로 돌려주는 대신 포함 판정을 통과한 Domain마다 인자로 받은 Callback 함수 `f`를 호출한다. Pod의 `nodeTaintsPolicy`가 `Ignore`면 모든 Domain에 대해서 `f`를 호출하고, `Honor`면 해당 Domain에 쌓인 Taint 집합 중에서 Pod가 Tolerate할 수 있는 집합이 하나라도 존재하는 Domain에 대해서만 `f`를 호출한다. 판정 기준이 Taint뿐이므로 Pod의 `nodeSelector`, NodeAffinity는 판정에 이용되지 않는다.
+
+```go {caption="[Code 3] ForEachDomain() 함수의 호출부인 NewTopologyGroup() 함수"}
+func NewTopologyGroup(topologyType TopologyType, topologyKey string, pod *corev1.Pod, ...,
+	taintPolicy *corev1.NodeInclusionPolicy, affinityPolicy *corev1.NodeInclusionPolicy,
+	domainGroup TopologyDomainGroup) *TopologyGroup {
+	var nodeFilter TopologyNodeFilter
+	if topologyType == TopologyTypeSpread {
+		...
+		nodeFilter = MakeTopologyNodeFilter(pod, nodeTaintsPolicy, nodeAffinityPolicy)
+	}
+	...
+	domains := map[string]int32{}
+	emptyDomains := sets.New[string]()
+	domainGroup.ForEachDomain(pod, nodeFilter.TaintPolicy, func(domain string) {
+		domains[domain] = 0
+		emptyDomains.Insert(domain)
+	})
+
+	return &TopologyGroup{
+		...
+		domains:      domains,
+		emptyDomains: emptyDomains,
+		...
+	}
+}
+```
+
+[Code 3]은 ForEachDomain() 함수의 유일한 호출부인 `NewTopologyGroup()` 함수를 나타내고 있으며, 지면 관계상 일부 인자와 필드는 `...`으로 축약하였다. NewTopologyGroup() 함수는 Pod의 Topology Spread Constraint마다 Domain별 Pod 수를 추적하는 **TopologyGroup**을 생성하는 함수이며, `f` 자리에는 전달받은 Domain을 `domains` Map에 count 0으로 등록하는 익명 함수를 전달한다. 즉 ForEachDomain() 함수의 판정을 통과한 Domain은 Pod가 하나도 배치되지 않은 count 0 상태로 TopologyGroup에 seed되고, 이후 Pod가 배치될때마다 count가 증가하며, skew는 이 Map 안의 maximum count와 minimum count의 차이로 계산된다.
+
+주목할 부분은 Constraint의 `nodeTaintsPolicy`, `nodeAffinityPolicy`가 모두 `nodeFilter`에 담기지만 ForEachDomain() 함수에는 `nodeFilter.TaintPolicy`만 전달된다는 점이다. `nodeAffinityPolicy`를 포함한 nodeFilter는 이미 존재하는 Node 위의 Pod를 집계할때 이용될 뿐, 어떤 Domain을 count 0으로 seed할지 결정하는 이 단계에는 반영되지 않는다.
+
+{{< figure caption="[Figure 4] ForEachDomain() 함수와 Callback을 통한 Domain Seeding 과정" src="images/domain-seeding.png" width="900px" >}}
+
+[Figure 4]는 [Figure 1]의 시나리오에서 Domain이 seed되는 과정을 나타내고 있다. 두 NodePool 모두 Taint가 없는 시나리오이므로 세 Domain 전부 Taint 판정을 통과하고, Pod가 `nodeSelector` 때문에 도달할 수 없는 `us-east-1c`에 대해서도 `f`가 호출되어 count 0으로 등록된다.
+
+{{< figure caption="[Figure 5] TopologyGroup의 count 갱신과 skew 계산" src="images/topologygroup-skew.png" width="900px" >}}
+
+[Figure 5]는 seed 이후 TopologyGroup의 count가 갱신되는 과정을 나타내고 있다. count는 Pod가 해당 Domain에 배치될때 증가하므로 처음 2개의 Pod가 배치되면 `us-east-1a`, `us-east-1b`의 count만 1이 되고, Pod가 배치될 수 없는 `us-east-1c`의 count는 0에 머물며 skew 계산의 global minimum을 고정시킨다. 이 상태에서는 어느 Domain에 배치해도 skew가 `maxSkew: 1`을 초과하기 때문에 세번째 Pod부터 배치가 거부되며, [Shell 1] 로그의 counts가 바로 이 Map의 내용이다.
+
+{{< figure caption="[Figure 6] Upstream main의 TopologyDomainGroup 구조와 한계" src="images/main-structure.png" width="900px" >}}
+
+[Figure 6]은 main 구조의 한계를 나타내고 있다. Taint 정보만 있기 때문에 `nodeTaintsPolicy: Honor`는 Toleration 검사로 필터링이 가능하지만, 어떤 Requirements를 가진 NodePool이 해당 Domain을 생성하는지에 대한 정보가 없기 때문에 `nodeAffinityPolicy: Honor`는 반영할 방법이 없다.
+
+{{< figure caption="[Figure 7] Insert() 함수의 동일 Taint 집합 중복 누적" src="images/taint-duplication.png" width="900px" >}}
+
+성능 측면의 비효율도 존재한다. main의 `Insert()` 함수는 전달받은 Taint 집합이 이미 등록된 집합과 동일한지 검사하지 않고 그대로 append하기 때문에, NodePool과 Instance Type의 조합마다 호출되면서 동일한 Taint 집합이 중복으로 누적된다. [Figure 7]과 같이 `3az` NodePool이 Taint 집합 T를 가진 채 Instance Type 50종을 이용한다고 가정하면, [Figure 3]에 Domain마다 하나로 그려진 `3az` NodePool의 Taint 집합이 실제로는 세 Domain 각각에 50번씩 쌓인다. 유일한 예외는 Taint가 없는 NodePool이 해당 Domain을 생성할 수 있는 경우로, 이때는 목록이 빈 Taint 집합 하나로 접히고 이후의 누적을 건너뛴다.
+
+이 중복은 필요해서 쌓이는 것이 아니라 호출 구조의 부산물이다. Domain이 NodePool과 Instance Type Requirements의 교집합에 의존하기 때문에 Instance Type 단위의 순회 자체는 정당하지만, Taint는 NodePool 수준의 속성이라서 같은 NodePool을 순회하는 동안의 50번의 호출은 전부 동일한 Taint 집합을 전달한다. Insert() 함수는 Domain과 Taint만 전달받아 호출 주체가 같은 NodePool인지 알 수 없고, 결국 정보량은 1개인 집합 옆에 49개의 복사본이 쌓인다.
+
+`ForEachDomain()` 함수의 재순회 비용은 이 중복과 맞물린다. `nodeTaintsPolicy: Honor` 판정은 Domain의 Taint 집합 목록을 앞에서부터 순회하며 Pod가 Tolerate하는 집합을 하나 찾으면 즉시 중단하기 때문에, Tolerate하는 Domain에서는 검사가 일찍 끝난다. 반면 Tolerate하지 못하는 Domain에서는 뒤의 원소들이 방금 실패한 집합과 동일한 복사본이라는 표식이 자료구조에 없고, 동일 여부를 비교하는 비용도 Toleration 검사와 다르지 않기 때문에, 부적격 결론을 내리기 위해서 중복 횟수만큼 실패를 반복해야 한다.
+
+검사 결과를 기억하는 Memoization도 없기 때문에 같은 순회가 Pod마다 처음부터 다시 실행되고, 판정 비용은 Pod 수, Domain 수, NodePool과 Instance Type의 조합 수에 비례하여 증가한다.
+
+## 3. 원인
+
+Topology Domain 수집이 Pod와 NodePool 사이의 호환성과 무관하게 전체 NodePool의 합집합으로 이루어지고, Pod별 Domain 필터링 기준이 Taint 하나뿐인것이 원인이다. Pod가 `nodeSelector` 또는 NodeAffinity로 특정 NodePool만 이용할 수 있더라도, 나머지 NodePool만 생성할 수 있는 Domain이 count 0으로 skew 계산의 global minimum을 고정시킨다. `whenUnsatisfiable: DoNotSchedule`과 함께 이용하면 Karpenter가 Node Provisioning 자체를 거부하기 때문에 Pod가 영구적으로 Pending 상태에 빠질 수 있다.
+
+## 4. 실패한 해결 시도
+
+{{< figure caption="[Figure 8] 해결 시도 Timeline" src="images/timeline.png" width="900px" >}}
+
+[Figure 8]은 본 Issue의 해결 시도 Timeline을 나타내고 있다. 두 번의 수정이 Upstream에 머지되었지만 모두 성능 문제로 Revert되었다. 두 시도 모두 동작 자체는 올바르게 수정하였지만, Domain 단위로 NodePool의 Metadata를 저장하는 설계 때문에 NodePool, Instance Type, Domain 수가 늘어날때 비용이 폭발하는 공통점이 있다.
+
+### 4.1. PR #2639의 Requirements Deep Copy와 Memory Regression
+
+```go {caption="[Code 4] PR #2639의 Insert() 함수"}
+// Insert either adds a new domain to the TopologyDomainGroup or updates an existing domain. The provided requirements
+// describe the set of constraints that yield this domain.
+func (t TopologyDomainGroup) Insert(domain string, requirements scheduling.Requirements, taints ...v1.Taint) {
+	...
+	entry.requirements = append(entry.requirements, requirements.Clone())
+}
+```
+
+{{< figure caption="[Figure 9] PR #2639의 Requirements Deep Copy 누적과 Memory Regression" src="images/pr2639-structure.png" width="900px" >}}
+
+첫번째 시도인 PR #2639는 Domain별로 Taint와 함께 NodePool의 Requirements도 저장하도록 수정하였다. [Code 4]와 같이 `Insert()` 함수가 호출될때마다 `Clone()` 함수를 통해서 Requirements 전체를 Deep Copy하여 누적하는 방식이다. [Figure 9]와 같이 `Insert()` 함수는 NodePool, Instance Type, Domain의 조합마다 호출되기 때문에, [Figure 1]의 시나리오에서 두 NodePool이 각각 Instance Type 50종을 이용하기만 해도 Requirements 복사본이 250개 생기며, Deep Copy 횟수는 조합 수에 비례하여 증가한다.
+
+v1.8.4에 포함되어 배포된 이후 Karpenter Controller의 Memory 사용량이 300MB에서 1.6GB까지 5배 이상 증가하는 Regression이 Issue #2779로 보고되었고, PR #2797을 통해서 Revert되었다.
+
+### 4.2. PR #2671의 DomainSource 직렬화와 CPU Regression
+
+```go {caption="[Code 5] PR #2671의 DomainSource와 중복 제거"}
+// DomainSource tracks the requirements and taints for a specific domain provided by a NodePool.
+type DomainSource struct {
+	NodePoolRequirements scheduling.Requirements
+	Taints               []v1.Taint
+}
+
+func domainSourceKey(requirements scheduling.Requirements, taints []v1.Taint) string {
+	var b strings.Builder
+	b.WriteString(requirements.String())
+	...
+}
+
+func (t TopologyDomainGroup) Insert(domain string, nodePoolRequirements scheduling.Requirements, taints ...v1.Taint) {
+	...
+	key := domainSourceKey(nodePoolRequirements, taints)
+	for _, existing := range t.domains[domain] {
+		if domainSourceKey(existing.NodePoolRequirements, existing.Taints) == key {
+			return
+		}
+	}
+	t.domains[domain] = append(t.domains[domain], source)
+}
+```
+
+{{< figure caption="[Figure 10] PR #2671의 DomainSource 중복 제거와 CPU Regression" src="images/pr2671-structure.png" width="900px" >}}
+
+두번째 시도인 PR #2671은 Deep Copy를 제거하고 Domain별로 **DomainSource**를 저장하면서 Requirements는 참조로 공유하도록 개선하였다. 문제는 [Code 5]의 중복 제거 로직이다. `Insert()` 함수가 호출될때마다 `domainSourceKey()` 함수가 Requirements 전체를 문자열로 직렬화하고, 해당 Domain의 기존 DomainSource 전체와 비교한다. [Figure 10]과 같이 저장되는 DomainSource는 Domain당 NodePool 수만큼으로 줄었지만, 같은 시나리오에서 `us-east-1a` 하나에만 100번의 직렬화와 비교가 발생하며, NodePool 수가 늘어나면 이 비용이 함께 늘어난다.
+
+v1.11.0에 포함되어 배포된 이후 NodePool 수에 비례하여 Karpenter Controller의 CPU 사용량이 2배에서 20배까지 증가하는 Regression이 Issue #2954로 보고되었고, PR #2957을 통해서 Revert되었다. 기존 Benchmark가 하나의 NodePool만 이용했기 때문에 두 번의 Regression 모두 머지 전에 발견되지 못했다.
+
+## 5. 해결 방안: PR #3181의 NodePool 단위 추적
+
+```go {caption="[Code 6] PR #3181의 topologyNodePool과 ForEachDomain() 함수"}
+// topologyNodePool holds the scheduling metadata for a single NodePool referenced by TopologyDomainGroups. One
+// instance is constructed per NodePool and shared by pointer across every domain it can produce.
+type topologyNodePool struct {
+	requirements scheduling.Requirements
+	taints       []v1.Taint
+}
+
+// TopologyDomainGroup tracks the domains for a single topology, along with the NodePools which can produce each
+// domain.
+type TopologyDomainGroup map[string][]*topologyNodePool
+
+// ForEachDomain calls f on each domain tracked by the topology group which is eligible for the provided pod. Each
+// NodePool's eligibility is computed at most once per call and memoized.
+func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, nodeFilter TopologyNodeFilter, f func(domain string)) {
+	eligible := map[*topologyNodePool]bool{}
+	for domain, producers := range t {
+		for _, np := range producers {
+			ok, seen := eligible[np]
+			if !seen {
+				ok = np.eligible(pod, nodeFilter)
+				eligible[np] = ok
+			}
+			if ok {
+				f(domain)
+				break
+			}
+		}
+	}
+}
+```
+
+{{< figure caption="[Figure 11] PR #3181의 NodePool 단위 추적 구조" src="images/pr3181-structure.png" width="900px" >}}
+
+세번째 시도인 PR #3181은 저장 단위를 Domain에서 NodePool로 뒤집었다. [Code 6], [Figure 11]과 같이 NodePool마다 **topologyNodePool** 하나를 Scheduling Loop당 한번만 생성하고, 해당 NodePool이 생성할 수 있는 모든 Domain이 Pointer로 공유한다. 저장 비용이 Domain 수와 무관하게 NodePool 수에 비례하고, `Insert()` 함수의 중복 제거도 마지막으로 기록된 Producer의 Pointer 비교만으로 O(1)에 수행된다.
+
+`ForEachDomain()` 함수는 Pod별 NodePool 적합성을 함수 내부의 지역 변수인 `eligible` Map에 Memoization한다. Map이 호출마다 새로 생성되고 호출 단위가 Pod이기 때문에 Pod 사이에 공유되는 상태가 없고, Pod당 Taint와 Requirements 평가 비용이 Domain 수가 아닌 NodePool 수에 비례한다. Requirements 호환성 검사시 Instance Type이 제공할 수 있는 Well-Known Label이 정의되지 않은 경우는 기존처럼 Domain을 포함하는 방향으로 동작하고, NodePool에 정의되지 않은 Custom Label을 Pod가 선택하는 경우는 kube-scheduler의 `nodeAffinityPolicy: Honor`와 동일하게 Domain을 제외한다.
+
+```text {caption="[Text 1] main 대비 Benchmark 결과 발췌, Apple M3 Pro, benchstat n=5"}
+                            sec/op: main -> PR #3181
+filteringnodepools/np=200        1355m ->  180m  (-87%)
+filteringinstancetypes/it=1000   3037m ->  119m  (-96%)
+filteringzones/z=50             18647m ->  113m  (-99%)
+filteringtaintgroups/tg=20       4302m ->   55m  (-99%)
+nodepools/np=50                  3419m ->   41m  (-99%)
+```
+
+이전 두 시도의 Revert 원인이 성능이었기 때문에 NodePool, Instance Type, Zone, Taint 종류를 축으로 하는 Benchmark를 함께 추가하였다. [Text 1]과 같이 모든 축에서 main보다 빠르고, Zone 50개 조건에서는 Scheduling Loop 한번의 할당량이 29GiB에서 130MiB로 감소한다. main보다 빨라지는 이유는 main의 Taint 집합 중복 누적과 Pod마다의 재순회 비효율이 함께 제거되었기 때문이다.
+
+{{< figure caption="[Figure 12] PR #3181 적용 이후 Zone, Node, Pod Object 배치 상태" src="images/object-after.png" width="900px" >}}
+
+[Figure 12]는 PR #3181을 적용했을때 [Figure 2]와 동일한 시나리오의 Object 배치 상태를 나타내고 있다. `us-east-1c` Zone이 Domain에서 제외되어 skew 계산이 도달 가능한 2개의 Zone만으로 이루어진다. EKS 실측에서도 v1.14.1이 4개의 Replica 중에서 2개만 Scheduling하는 반면, PR #3181을 적용한 Controller는 4개 모두 2개의 Zone에 2:2로 Scheduling하는것을 확인하였다. PR #3181은 작성 시점 기준 리뷰 진행 중이다.
+
+## 6. 참조
+
+* All AZ domains included in topology spread constraints evaluation - karpenter Issue #2227 : [https://github.com/kubernetes-sigs/karpenter/issues/2227](https://github.com/kubernetes-sigs/karpenter/issues/2227)
+* Karpenter doesn't honor nodeAffinityPolicy in topologySpreadConstraints - karpenter Issue #2623 : [https://github.com/kubernetes-sigs/karpenter/issues/2623](https://github.com/kubernetes-sigs/karpenter/issues/2623)
+* fix: topology spread constraint with nodeAffinityPolicy: Honor - karpenter PR #2639 : [https://github.com/kubernetes-sigs/karpenter/pull/2639](https://github.com/kubernetes-sigs/karpenter/pull/2639)
+* Excessive memory usage in Karpenter v1.8.4 - karpenter Issue #2779 : [https://github.com/kubernetes-sigs/karpenter/issues/2779](https://github.com/kubernetes-sigs/karpenter/issues/2779)
+* fix: Revert "fix: topology spread constraint with nodeAffinityPolicy: Honor" - karpenter PR #2797 : [https://github.com/kubernetes-sigs/karpenter/pull/2797](https://github.com/kubernetes-sigs/karpenter/pull/2797)
+* fix: Filter topology domains by NodePool compatibility - karpenter PR #2671 : [https://github.com/kubernetes-sigs/karpenter/pull/2671](https://github.com/kubernetes-sigs/karpenter/pull/2671)
+* High CPU usage regression in Karpenter v1.11.0 - karpenter Issue #2954 : [https://github.com/kubernetes-sigs/karpenter/issues/2954](https://github.com/kubernetes-sigs/karpenter/issues/2954)
+* fix: Revert "Filter topology domains" - karpenter PR #2957 : [https://github.com/kubernetes-sigs/karpenter/pull/2957](https://github.com/kubernetes-sigs/karpenter/pull/2957)
+* fix: filter topology domains by NodePool compatibility with pod requirements - karpenter PR #3181 : [https://github.com/kubernetes-sigs/karpenter/pull/3181](https://github.com/kubernetes-sigs/karpenter/pull/3181)
+* Issue 재현 Terraform과 실측 결과 : [https://github.com/ssup2-playground/karpenter-topology-spread-issue_project](https://github.com/ssup2-playground/karpenter-topology-spread-issue_project)
+* Pod Topology Spread Constraints - Kubernetes : [https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)

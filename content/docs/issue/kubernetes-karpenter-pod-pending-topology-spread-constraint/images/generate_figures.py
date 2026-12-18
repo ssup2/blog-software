@@ -1,0 +1,526 @@
+#!/usr/bin/env python3
+"""Generate figures for the Karpenter topology spread constraint issue doc.
+
+Style follows the blog's PowerPoint-drawn figures (white background, solid
+colored rectangle borders, colored labels, straight arrows).
+
+Usage: python3 generate_figures.py
+"""
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyArrowPatch, Rectangle
+
+RED = "#C00000"
+NAVY = "#1F4E79"
+OLIVE = "#4F6228"
+GRAY = "#595959"
+LW = 2.2
+FS = 13
+
+
+def new_fig(w, h):
+    fig = plt.figure(figsize=(w / 100, h / 100), dpi=200)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, w)
+    ax.set_ylim(0, h)
+    ax.invert_yaxis()
+    ax.axis("off")
+    return fig, ax
+
+
+def box(ax, x, y, w, h, color, lines, title=None, fs=FS, align="left", lw=LW,
+        ls="-"):
+    ax.add_patch(Rectangle((x, y), w, h, fill=False, edgecolor=color,
+                           linewidth=lw, linestyle=ls))
+    if title is not None:
+        ax.text(x + w / 2, y - 10, title, color=color, fontsize=fs + 1,
+                ha="center", va="bottom", fontweight="bold")
+    if lines:
+        tx = x + 12 if align == "left" else x + w / 2
+        ha = "left" if align == "left" else "center"
+        n = len(lines)
+        for i, line in enumerate(lines):
+            ty = y + h * (i + 0.5) / n
+            ax.text(tx, ty, line, color=color, fontsize=fs, ha=ha, va="center")
+
+
+def arrow(ax, x1, y1, x2, y2, color, label=None, style="-", fs=FS, lpos=0.5,
+          loff=(0, -10), conn=None):
+    ax.add_patch(FancyArrowPatch((x1, y1), (x2, y2), arrowstyle="-|>",
+                                 mutation_scale=18, linewidth=LW, color=color,
+                                 linestyle=style, shrinkA=2, shrinkB=2,
+                                 connectionstyle=conn))
+    if label:
+        lx, ly = x1 + (x2 - x1) * lpos + loff[0], y1 + (y2 - y1) * lpos + loff[1]
+        ax.text(lx, ly, label, color=color, fontsize=fs, ha="center", va="center")
+
+
+def save(fig, name):
+    fig.savefig(name, facecolor="white")
+    plt.close(fig)
+    print(name)
+
+
+# ---------------------------------------------------------------- Figure 1
+# Issue scenario: pod targets a 2-zone NodePool, but the zone of the
+# incompatible 3-zone NodePool is still counted and pins the minimum at 0.
+def fig_issue_scenario():
+    fig, ax = new_fig(1200, 560)
+
+    box(ax, 40, 80, 300, 180, NAVY, [
+        "replicas: 4",
+        "nodeSelector:",
+        "  pool: 2az",
+        "topologySpreadConstraints:",
+        "  zone, maxSkew: 1",
+        "  DoNotSchedule, Honor",
+    ], title="Pod (Deployment)")
+
+    box(ax, 450, 60, 290, 90, OLIVE, [
+        "pool: 2az",
+        "zones: us-east-1a, us-east-1b",
+    ], title="NodePool 2az")
+    box(ax, 450, 230, 290, 90, RED, [
+        "pool: 3az",
+        "zones: us-east-1a, 1b, 1c",
+    ], title="NodePool 3az")
+
+    arrow(ax, 340, 120, 450, 105, OLIVE, "schedulable", lpos=0.45, loff=(0, -16))
+    arrow(ax, 340, 220, 450, 275, RED, "not schedulable", style="--", lpos=0.45,
+          loff=(-10, 26))
+
+    box(ax, 850, 100, 310, 150, NAVY, [
+        "us-east-1a : 1",
+        "us-east-1b : 1",
+        "us-east-1c : 0",
+    ], title="Topology Domain Counts", align="center")
+    ax.text(1005, 290, "us-east-1c comes only from\nthe incompatible NodePool 3az",
+            color=RED, fontsize=FS, ha="center", va="top")
+
+    arrow(ax, 740, 105, 850, 130, OLIVE)
+    arrow(ax, 740, 275, 850, 220, RED)
+
+    ax.text(600, 420,
+            "skew = max(1) - min(0) = 1  >>  scheduling us-east-1a/1b again violates maxSkew: 1",
+            color=RED, fontsize=FS + 1, ha="center", va="center")
+    ax.text(600, 470,
+            "=> unsatisfiable topology constraint, 2 of 4 Pods stay Pending",
+            color=RED, fontsize=FS + 1, ha="center", va="center", fontweight="bold")
+    save(fig, "issue-scenario.png")
+
+
+# ---------------------------------------------------------------- Figure 3
+# Collection result: every NodePool inserts its taints under every domain it
+# can produce, so us-east-1c enters the map from the incompatible 3az pool.
+def fig_domain_collection():
+    fig, ax = new_fig(1200, 520)
+
+    box(ax, 60, 90, 330, 110, OLIVE, [
+        "zones: us-east-1a, us-east-1b",
+        "taints of 2az",
+    ], title="NodePool 2az")
+    box(ax, 60, 290, 330, 110, RED, [
+        "zones: us-east-1a, 1b, 1c",
+        "taints of 3az",
+    ], title="NodePool 3az")
+
+    box(ax, 620, 140, 530, 180, NAVY, [
+        '"us-east-1a" -> [2az taints, 3az taints]',
+        '"us-east-1b" -> [2az taints, 3az taints]',
+        '"us-east-1c" -> [3az taints]',
+    ], title="TopologyDomainGroup (zone)")
+
+    arrow(ax, 390, 145, 620, 190, OLIVE, "Insert(1a, 1b)", lpos=0.45,
+          loff=(0, -20))
+    arrow(ax, 390, 345, 620, 280, RED, "Insert(1a, 1b, 1c)", lpos=0.45,
+          loff=(0, 26))
+
+    ax.text(600, 420,
+            "Insert() runs for every NodePool x InstanceType combination - no Pod involved",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 465,
+            "us-east-1c enters the map although only NodePool 3az can produce it",
+            color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
+    save(fig, "domain-collection.png")
+
+
+# ---------------------------------------------------------------- Figure 4
+# Domain seeding flow: ForEachDomain filters by taints only, and the callback
+# f passed by NewTopologyGroup seeds every surviving domain with count 0.
+def fig_domain_seeding():
+    fig, ax = new_fig(1200, 560)
+
+    box(ax, 40, 90, 380, 170, NAVY, [
+        '"us-east-1a" -> taints of 2az, 3az',
+        '"us-east-1b" -> taints of 2az, 3az',
+        '"us-east-1c" -> taints of 3az',
+    ], title="TopologyDomainGroup")
+
+    box(ax, 490, 90, 320, 170, OLIVE, [
+        "taint check only:",
+        "pod tolerates any taint",
+        "set of the domain?",
+    ], title="ForEachDomain(pod, policy, f)", align="center")
+
+    box(ax, 880, 90, 280, 170, NAVY, [
+        "us-east-1a : 0",
+        "us-east-1b : 0",
+        "us-east-1c : 0",
+    ], title="TopologyGroup domains", align="center")
+
+    arrow(ax, 420, 175, 490, 175, GRAY, "each domain", lpos=0.5, loff=(0, -22))
+    arrow(ax, 810, 175, 880, 175, GRAY, "f(domain)", lpos=0.5, loff=(0, -22))
+    ax.text(1020, 295, "f: domains[domain] = 0", color=GRAY, fontsize=FS - 1,
+            ha="center")
+
+    ax.text(600, 400,
+            "f seeds every passing domain with count 0 before any Pod is placed",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 450, "nodeSelector / NodeAffinity is never checked ->",
+            color=RED, fontsize=FS + 1, ha="center")
+    ax.text(600, 495,
+            "unreachable us-east-1c is seeded too and pins the minimum at 0",
+            color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
+    save(fig, "domain-seeding.png")
+
+
+# ---------------------------------------------------------------- Figure 5
+# TopologyGroup count updates after seeding: reachable domains gain pods,
+# the unreachable one stays at 0 and pins min, so maxSkew blocks placement.
+def fig_topologygroup_skew():
+    fig, ax = new_fig(1200, 540)
+
+    box(ax, 60, 100, 300, 160, NAVY, [
+        "us-east-1a : 0",
+        "us-east-1b : 0",
+        "us-east-1c : 0",
+    ], title="TopologyGroup seeded by f", align="center")
+
+    box(ax, 470, 100, 300, 160, NAVY, None, title="counts after 2 Pods")
+    ax.text(620, 127, "us-east-1a : 1", color=NAVY, fontsize=FS, ha="center",
+            va="center")
+    ax.text(620, 180, "us-east-1b : 1", color=NAVY, fontsize=FS, ha="center",
+            va="center")
+    ax.text(620, 233, "us-east-1c : 0", color=RED, fontsize=FS, ha="center",
+            va="center")
+
+    box(ax, 880, 100, 280, 160, RED, [
+        "max = 1, min = 0",
+        "skew = 1",
+        "+1 Pod -> skew = 2",
+    ], title="skew = max - min", align="center")
+
+    arrow(ax, 360, 180, 470, 180, GRAY, "Pod x2", lpos=0.5, loff=(0, -22))
+    arrow(ax, 770, 180, 880, 180, GRAY)
+
+    ax.text(600, 380, "counts increase only when a Pod is placed on the domain",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 425,
+            "unreachable us-east-1c never receives a Pod -> min pinned at 0",
+            color=RED, fontsize=FS + 1, ha="center")
+    ax.text(600, 470,
+            "any further placement violates maxSkew: 1 -> remaining Pods stay Pending",
+            color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
+    save(fig, "topologygroup-skew.png")
+
+
+# ---------------------------------------------------------------- Figure 6
+# Upstream main data structure: domains only track taint groups.
+def fig_main_structure():
+    fig, ax = new_fig(1200, 520)
+
+    ax.text(300, 40, "TopologyDomainGroup (main)", color=NAVY, fontsize=FS + 2,
+            ha="center", fontweight="bold")
+    box(ax, 60, 70, 480, 170, NAVY, [
+        "map[domain][][]Taint",
+        '"us-east-1a" -> [taints, taints, ...]',
+        '"us-east-1b" -> [taints, taints, ...]',
+        '"us-east-1c" -> [taints]',
+    ])
+
+    box(ax, 680, 70, 460, 170, GRAY, [
+        "Insert() per NodePool x InstanceType",
+        "-> same taint group appended again",
+        "ForEachDomain() re-walks every",
+        "taint group for every Pod",
+    ], title="Insert / ForEachDomain")
+    arrow(ax, 540, 155, 680, 155, GRAY)
+
+    ax.text(600, 330, "Taints only: NodeTaintsPolicy: Honor can filter domains,",
+            color=RED, fontsize=FS + 1, ha="center")
+    ax.text(600, 375,
+            "but NodePool requirements are not tracked ->",
+            color=RED, fontsize=FS + 1, ha="center")
+    ax.text(600, 420,
+            "NodeAffinityPolicy: Honor cannot exclude unreachable domains",
+            color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
+    save(fig, "main-structure.png")
+
+
+# ---------------------------------------------------------------- Figure 7
+# Duplicate accumulation: Insert() has no duplicate check, so the same taint
+# set is appended once per NodePool x InstanceType call for the same domain.
+def fig_taint_duplication():
+    fig, ax = new_fig(1200, 540)
+
+    box(ax, 60, 110, 340, 160, RED, [
+        "taints: T  (assumed)",
+        "zones: us-east-1a, 1b, 1c",
+        "50 InstanceTypes",
+    ], title="NodePool 3az")
+
+    box(ax, 660, 100, 490, 180, NAVY, [
+        '"us-east-1a" -> [T, T, ... x50]',
+        '"us-east-1b" -> [T, T, ... x50]',
+        '"us-east-1c" -> [T, T, ... x50]',
+    ], title="TopologyDomainGroup (main)", align="center")
+
+    arrow(ax, 400, 190, 660, 190, GRAY, "Insert(zone, T) x150",
+          lpos=0.5, loff=(0, -20))
+
+    ax.text(600, 370,
+            "Insert() never checks for duplicates -> appends on every NodePool x InstanceType call",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 415,
+            "drawn once per domain in the collection figure, stored 50 times in reality",
+            color=RED, fontsize=FS + 1, ha="center")
+    ax.text(600, 460,
+            "ForEachDomain() re-checks the same taint set up to 50 times per domain for every Pod",
+            color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
+    save(fig, "taint-duplication.png")
+
+
+# ---------------------------------------------------------------- Figure 8
+# Timeline of the two reverted attempts and the current PR.
+def fig_timeline():
+    fig, ax = new_fig(1200, 460)
+
+    y = 230
+    ax.add_patch(FancyArrowPatch((60, y), (1150, y), arrowstyle="-|>",
+                                 mutation_scale=20, linewidth=2.5, color=GRAY))
+
+    events = [
+        (130, "#2639 merged", "2025-12 (v1.8.4)", OLIVE, -1),
+        (280, "memory 300MB -> 1.6GB\n(#2779)", "", RED, 1),
+        (400, "revert #2797", "2026-01", RED, -1),
+        (560, "#2671 merged", "2026-04 (v1.11.0)", OLIVE, -1),
+        (700, "CPU 2x ~ 20x\n(#2954)", "", RED, 1),
+        (810, "revert #2957", "2026-04", RED, -1),
+        (1000, "#3181 open,\nin review", "2026-07 ~", NAVY, -1),
+    ]
+    for x, label, date, color, side in events:
+        ax.plot([x, x], [y - 8, y + 8], color=color, linewidth=2.5)
+        if side < 0:
+            ax.text(x, y - 55, label, color=color, fontsize=FS, ha="center",
+                    va="center", fontweight="bold")
+            if date:
+                ax.text(x, y - 105, date, color=GRAY, fontsize=FS - 1, ha="center")
+        else:
+            ax.text(x, y + 65, label, color=color, fontsize=FS, ha="center",
+                    va="center")
+
+    ax.text(600, 390, "Both attempts were correct but reverted for performance:"
+            " per-domain NodePool metadata exploded at scale",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    save(fig, "timeline.png")
+
+
+# ---------------------------------------------------------------- Figure 9
+# PR #2639: requirements deep-copied per Insert.
+def fig_pr2639():
+    fig, ax = new_fig(1200, 620)
+
+    box(ax, 60, 90, 340, 110, OLIVE, [
+        "requirements R2, taints",
+        "50 InstanceTypes",
+    ], title="NodePool 2az")
+    box(ax, 60, 290, 340, 110, RED, [
+        "requirements R3, taints",
+        "50 InstanceTypes",
+    ], title="NodePool 3az")
+
+    box(ax, 620, 120, 530, 220, NAVY, [
+        '"us-east-1a" -> taints + [R2 x50, R3 x50]',
+        '"us-east-1b" -> taints + [R2 x50, R3 x50]',
+        '"us-east-1c" -> taints + [R3 x50]',
+    ], title="TopologyDomainGroup (PR #2639)")
+
+    arrow(ax, 400, 145, 620, 190, OLIVE, "Insert() + Clone() x100",
+          lpos=0.5, loff=(0, -34))
+    arrow(ax, 400, 345, 620, 280, RED, "Insert() + Clone() x150",
+          lpos=0.5, loff=(0, 40))
+
+    ax.text(600, 440, "every Insert() deep-copies the full Requirements:",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 485,
+            "clones = NodePool x InstanceType x Domain = 250 with just two NodePools",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 545, "memory regression: 300MB -> 1.6GB (#2779), reverted by #2797",
+            color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
+    save(fig, "pr2639-structure.png")
+
+
+# ---------------------------------------------------------------- Figure 10
+# PR #2671: shared requirements, but dedup serializes on every Insert.
+def fig_pr2671():
+    fig, ax = new_fig(1200, 620)
+
+    box(ax, 60, 90, 340, 110, OLIVE, [
+        "requirements R2 (shared ref)",
+        "50 InstanceTypes",
+    ], title="NodePool 2az")
+    box(ax, 60, 290, 340, 110, RED, [
+        "requirements R3 (shared ref)",
+        "50 InstanceTypes",
+    ], title="NodePool 3az")
+
+    box(ax, 620, 120, 530, 220, NAVY, [
+        '"us-east-1a" -> [{&R2}, {&R3}]',
+        '"us-east-1b" -> [{&R2}, {&R3}]',
+        '"us-east-1c" -> [{&R3}]',
+    ], title="map[domain][]DomainSource (PR #2671)")
+
+    arrow(ax, 400, 145, 620, 190, OLIVE, "Insert() x100",
+          lpos=0.5, loff=(0, -34))
+    arrow(ax, 400, 345, 620, 280, RED, "Insert() x150",
+          lpos=0.5, loff=(0, 40))
+
+    ax.text(600, 440,
+            "sources are deduped by domainSourceKey(), but every Insert() still",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 485,
+            "serializes requirements.String() and scans the existing sources",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 545, "CPU regression: 2x ~ 20x, grows with NodePools (#2954), reverted by #2957",
+            color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
+    save(fig, "pr2671-structure.png")
+
+
+# ---------------------------------------------------------------- Figure 11
+# PR #3181: one topologyNodePool per NodePool shared by pointer + per-pod memo.
+def fig_pr3181():
+    fig, ax = new_fig(1200, 650)
+
+    box(ax, 60, 80, 330, 110, OLIVE, [
+        "requirements (+ nodepool label)",
+        "taints",
+    ], title="topologyNodePool 2az")
+    box(ax, 60, 290, 330, 110, RED, [
+        "requirements (+ nodepool label)",
+        "taints",
+    ], title="topologyNodePool 3az")
+    ax.text(225, 450, "one per NodePool,\nbuilt once per scheduling loop",
+            color=GRAY, fontsize=FS, ha="center", va="top")
+
+    box(ax, 560, 110, 330, 220, NAVY, [
+        '"us-east-1a" -> [*2az, *3az]',
+        '"us-east-1b" -> [*2az, *3az]',
+        '"us-east-1c" -> [*3az]',
+    ], title="map[domain][]*topologyNodePool")
+    arrow(ax, 560, 170, 390, 130, OLIVE, "shared by pointer", lpos=0.5,
+          loff=(0, -18))
+    arrow(ax, 560, 290, 390, 345, RED)
+
+    box(ax, 60, 500, 1080, 120, OLIVE, [
+        "eligible := map[*topologyNodePool]bool   <- local per call = per Pod, no state shared across Pods",
+        "one taint + requirements evaluation per NodePool, memoized across all domains",
+        "pod with nodeSelector pool: 2az -> *3az not eligible -> us-east-1c excluded",
+    ], title="ForEachDomain(pod)")
+    arrow(ax, 725, 330, 725, 490, NAVY)
+
+    ax.text(1045, 400, "Insert dedup: compare with\nlast producer pointer, O(1)",
+            color=GRAY, fontsize=FS - 1, ha="center", va="center")
+    save(fig, "pr3181-structure.png")
+
+
+# ---------------------------------------------------------------- Figure 2
+# Object-level view before the fix: zones as domains, nodes inside zones,
+# pods on nodes. us-east-1c has no reachable node but is still counted.
+def fig_object_before():
+    fig, ax = new_fig(1200, 640)
+
+    def zone(x, title, color=NAVY):
+        box(ax, x, 80, 320, 260, color, None, title=title)
+
+    def node(x, y, pod, np="NodePool 2az"):
+        box(ax, x, y, 260, 150, OLIVE, None, title=None)
+        ax.text(x + 130, y + 25, f"Node ({np})", color=OLIVE, fontsize=FS - 1,
+                ha="center", va="center")
+        box(ax, x + 35, y + 55, 190, 60, NAVY, [pod], align="center", fs=FS - 1)
+
+    zone(50, "Zone us-east-1a (Domain)")
+    node(80, 150, "Pod 2az-app-1")
+    zone(440, "Zone us-east-1b (Domain)")
+    node(470, 150, "Pod 2az-app-2")
+
+    zone(830, "Zone us-east-1c (Domain)", color=RED)
+    ax.text(990, 180, "no Node", color=GRAY, fontsize=FS, ha="center")
+    ax.text(990, 225, "only NodePool 3az can", color=GRAY, fontsize=FS - 1,
+            ha="center")
+    ax.text(990, 260, "produce this Zone", color=GRAY, fontsize=FS - 1,
+            ha="center")
+    ax.text(990, 310, "still counted: 0", color=RED, fontsize=FS,
+            ha="center", fontweight="bold")
+
+    box(ax, 150, 420, 260, 60, RED, ["Pod 2az-app-3 (Pending)"],
+        align="center", fs=FS - 1, ls="--")
+    box(ax, 470, 420, 260, 60, RED, ["Pod 2az-app-4 (Pending)"],
+        align="center", fs=FS - 1, ls="--")
+
+    ax.text(600, 540, "counts = us-east-1a: 1, us-east-1b: 1, us-east-1c: 0  ->  min = 0, maxSkew: 1 violated",
+            color=RED, fontsize=FS + 1, ha="center")
+    ax.text(600, 590, "=> Karpenter refuses to provision new Nodes, 2 Pods stay Pending",
+            color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
+    save(fig, "object-before.png")
+
+
+# ---------------------------------------------------------------- Figure 12
+# Object-level view with PR #3181: us-east-1c is excluded from the domains,
+# all 4 pods land 2:2 across the reachable zones (one pod per node).
+def fig_object_after():
+    fig, ax = new_fig(1200, 640)
+
+    def node(x, y, pod):
+        box(ax, x, y, 260, 130, OLIVE, None)
+        ax.text(x + 130, y + 22, "Node (NodePool 2az)", color=OLIVE,
+                fontsize=FS - 2, ha="center", va="center")
+        box(ax, x + 35, y + 45, 190, 60, NAVY, [pod], align="center", fs=FS - 1)
+
+    box(ax, 50, 80, 320, 380, NAVY, None, title="Zone us-east-1a (Domain)")
+    node(80, 120, "Pod 2az-app-1")
+    node(80, 290, "Pod 2az-app-3")
+
+    box(ax, 440, 80, 320, 380, NAVY, None, title="Zone us-east-1b (Domain)")
+    node(470, 120, "Pod 2az-app-2")
+    node(470, 290, "Pod 2az-app-4")
+
+    box(ax, 830, 80, 320, 380, GRAY, None, title="Zone us-east-1c", ls="--")
+    ax.text(990, 240, "excluded from Domains:", color=GRAY, fontsize=FS,
+            ha="center")
+    ax.text(990, 285, "produced only by the", color=GRAY, fontsize=FS - 1,
+            ha="center")
+    ax.text(990, 320, "incompatible NodePool 3az", color=GRAY, fontsize=FS - 1,
+            ha="center")
+
+    ax.text(600, 540, "counts = us-east-1a: 2, us-east-1b: 2  ->  skew = 0",
+            color=OLIVE, fontsize=FS + 1, ha="center")
+    ax.text(600, 590, "=> all 4 Pods Running, spread 2:2 across reachable Zones",
+            color=OLIVE, fontsize=FS + 1, ha="center", fontweight="bold")
+    save(fig, "object-after.png")
+
+
+if __name__ == "__main__":
+    fig_issue_scenario()
+    fig_object_before()
+    fig_object_after()
+    fig_domain_collection()
+    fig_domain_seeding()
+    fig_topologygroup_skew()
+    fig_main_structure()
+    fig_taint_duplication()
+    fig_timeline()
+    fig_pr2639()
+    fig_pr2671()
+    fig_pr3181()
