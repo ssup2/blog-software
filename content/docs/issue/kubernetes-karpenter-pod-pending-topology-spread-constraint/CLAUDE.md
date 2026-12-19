@@ -6,9 +6,9 @@ PR #3181(작성자 본인 PR)을 분석하는 Issue 글.
 
 ## 문서 구성 및 상태
 
-- **2026-12-15 초안 작성 (draft: true, KR만)**: 섹션 구성 — 1. Issue / 2. Karpenter의 Topology Domain 관리 /
-  3. 원인 / 4. 실패한 해결 시도 (4.1 #2639 Requirements Deep Copy, 4.2 #2671 DomainSource 직렬화) /
-  5. 해결 방안: PR #3181의 NodePool 단위 추적 / 6. 참조.
+- **2026-12-15 초안 작성 (draft: true, KR만)**, 2026-12-19 구조 개편. 섹션 구성 — 1. Issue(간략) /
+  2. Background (2.1 TopologyDomainGroup과 Domain 수집, 2.2 ForEachDomain과 Domain Seeding,
+  2.3 TopologyGroup과 skew 계산) / 3. 원인 / 4. 개선 방안 (4.1 #2639, 4.2 #2671, 4.3 #3181) / 5. 참조.
 - 발행시 영문본 `index.en.md` 추가 필요 (블로그 루트 CLAUDE.md 규칙).
 - PR #3181은 작성 시점 리뷰 진행 중 — 머지/릴리즈되면 5장 마지막 문장과 Timeline 그림([Figure 9]) 갱신 필요.
 - 2026-12-19: 2장 보강 — Topology Domain 정의 문단, [Code 2] buildDomainGroups(), [Code 3] NewTopologyGroup(),
@@ -26,6 +26,22 @@ PR #3181(작성자 본인 PR)을 분석하는 Issue 글.
 - 2026-12-19(5차): Taint 가정을 "3az에 NoSchedule Taint t-1, t-2 2개"로 세분화 (it-N과 동일한 이름 형식).
   [Figure 7]에 2az(무Taint)를 함께 그려 1a/1b는 [[]] 접힘, 1c만 [t-1,t-2] x5 누적되는 대비를 한 그림에 담음.
   [Figure 6]/[Figure 8]도 [[]]/t-1,t-2 표기로 통일. PR #2639 그림은 taints+requirements 필드를 함께 raw 표기.
+- 2026-12-19(7차): 구조 개편 — Background 장 신설(수집/Seeding/skew 하위 절), 원인 장에 main-structure 그림
+  이동, 실패한 시도와 해결 방안을 "4. 개선 방안" 하위 4.1~4.3으로 통합. 그림 내용 변경 없이 번호만 재배열
+  (taint-duplication→4, domain-seeding→5, rescan→6, skew→7, main-structure→8).
+- 2026-12-19(6차): 본문/그림의 "main"을 "main Branch"(그림은 main branch)로 통일. 5장에 [Figure 13]
+  foreachdomain-trace(ForEachDomain 실행 추적 표 — 반복별 domain/np/seen/평가/eligible Map/f 호출,
+  순회 순서는 1a→1b→1c 가정) 추가. [Code 7] eligible()/matchesAnyRequirements()와 [Figure 14]
+  eligible-gates(Taint/Affinity 2관문 통과 과정) 추가, object-after→[Figure 15]. PR 그림 3장 파란 박스를
+  "TopologyDomainGroup + 실제 타입" 포맷으로 통일.
+
+## 예시 네이밍 규칙
+
+- 모든 예시 식별자는 소문자 접두어-숫자(또는 -숫자az) 형태: NodePool `np-2az`/`np-3az`
+  (Pointer `*np-2az`, nodeSelector `pool: np-2az`), Instance Type `it-1`~`it-5`(일련번호),
+  Requirements `r-2`/`r-3`(소유 NodePool 숫자), Taint `t-1`/`t-2`(np-3az 가정, 일련번호).
+- 재현 Terraform의 실제 NodePool 이름과 일치시키지 않음 — 2026-12-19 사용자 결정(가독성 우선).
+- 범례는 1장 [Figure 1] 설명 뒤 문단에 명시되어 있음.
 
 ## 재료 출처
 
@@ -35,16 +51,16 @@ PR #3181(작성자 본인 PR)을 분석하는 Issue 글.
 - [Code 2] 수집부: upstream main의 `pkg/controllers/provisioning/scheduling/topology.go` buildDomainGroups()에서 발췌 (일부 `...` 축약)
 - [Code 3] 호출부: upstream main의 `pkg/controllers/provisioning/scheduling/topologygroup.go` NewTopologyGroup()에서 발췌 (일부 `...` 축약)
 - [Code 4] PR #2639 diff, [Code 5] PR #2671 diff에서 발췌 (일부 `...` 축약)
-- [Code 6] PR #3181 head(780cd430)의 `topologydomaingroup.go`에서 발췌
+- [Code 6], [Code 7] PR #3181 head(780cd430)의 `topologydomaingroup.go`에서 발췌 ([Code 7]은 주석 일부 축약)
 - 로컬 클론: `~/workspace/git/karpenter` (브랜치 fix/topology-domain-nodepool-filtering)
 
 ## 그림
 
-- `images/generate_figures.py`로 13장 모두 생성 (matplotlib, 블로그 PPT 그림 스타일 모사 — 흰 배경,
+- `images/generate_figures.py`로 15장 모두 생성 (matplotlib, 블로그 PPT 그림 스타일 모사 — 흰 배경,
   단색 테두리 박스, RED/NAVY/OLIVE 팔레트). 수정시 스크립트 고치고 `python3 generate_figures.py` 재실행.
 - 기존 글들의 images.pptx 수작업 방식과 다름 — 사용자가 pptx로 재작도하면 스크립트는 제거해도 됨.
-- Figure 번호: 1 issue-scenario / 2 object-before / 3 domain-collection / 4 domain-seeding / 5 topologygroup-skew /
-  6 main-structure / 7 taint-duplication / 8 foreachdomain-rescan / 9 timeline / 10 pr2639 / 11 pr2671 /
-  12 pr3181 / 13 object-after.
+- Figure 번호 (2026-12-19 구조 개편 이후): 1 issue-scenario / 2 object-before / 3 domain-collection /
+  4 taint-duplication / 5 domain-seeding / 6 foreachdomain-rescan / 7 topologygroup-skew / 8 main-structure /
+  9 timeline / 10 pr2639 / 11 pr2671 / 12 pr3181 / 13 foreachdomain-trace / 14 eligible-gates / 15 object-after.
 - object-before/after는 Zone(Domain), Node, Pod 실제 Object 배치 관점의 그림 (2026-12-15 사용자 요청으로 추가).
   #3181 머지시 [Figure 9] timeline과 함께 상태 문구 갱신 대상 아님 — 배치 상태 그림이라 수치 변경 없음.
