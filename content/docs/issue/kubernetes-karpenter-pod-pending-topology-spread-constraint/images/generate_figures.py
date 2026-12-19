@@ -293,6 +293,47 @@ def fig_taint_duplication():
 
 
 # ---------------------------------------------------------------- Figure 8
+# ForEachDomain re-scan: eligibility needs one tolerated set (early break),
+# ineligibility needs ALL sets to fail - 50 identical failures per pod.
+def fig_foreachdomain_rescan():
+    fig, ax = new_fig(1200, 640)
+
+    ax.text(60, 70, "case 1: Pod tolerates T", color=OLIVE, fontsize=FS + 1,
+            fontweight="bold", ha="left")
+    box(ax, 60, 90, 70, 60, NAVY, ["T"], align="center")
+    ax.text(95, 180, "pass", color=OLIVE, fontsize=FS, ha="center")
+    ax.text(170, 105, '"a tolerated set exists" is proven by the 1st element',
+            color=OLIVE, fontsize=FS, ha="left")
+    ax.text(170, 140, "-> break immediately: 1 check, domain eligible",
+            color=OLIVE, fontsize=FS, ha="left")
+
+    ax.text(60, 265, "case 2: Pod does not tolerate T (us-east-1c)",
+            color=RED, fontsize=FS + 1, fontweight="bold", ha="left")
+    for x in (60, 150, 240, 330):
+        box(ax, x, 285, 70, 60, NAVY, ["T"], align="center")
+        ax.text(x + 35, 375, "fail", color=RED, fontsize=FS, ha="center")
+    ax.text(445, 320, "...", color=NAVY, fontsize=FS + 4, ha="center")
+    box(ax, 500, 285, 70, 60, NAVY, ["T"], align="center")
+    ax.text(535, 375, "fail", color=RED, fontsize=FS, ha="center")
+    ax.text(535, 405, "#50", color=GRAY, fontsize=FS - 2, ha="center")
+
+    ax.text(650, 300, '"no tolerated set" requires checking ALL elements',
+            color=RED, fontsize=FS, ha="left")
+    ax.text(650, 335, "-> 50 failures to exclude this one domain",
+            color=RED, fontsize=FS, ha="left")
+
+    ax.text(600, 490,
+            "element #2 is an independent slice - nothing marks it equal to #1,",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 535,
+            "and comparing slices costs as much as the toleration check -> no shortcut",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 580, "this walk restarts from scratch for every Pod",
+            color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
+    save(fig, "foreachdomain-rescan.png")
+
+
+# ---------------------------------------------------------------- Figure 9
 # Timeline of the two reverted attempts and the current PR.
 def fig_timeline():
     fig, ax = new_fig(1200, 460)
@@ -327,7 +368,7 @@ def fig_timeline():
     save(fig, "timeline.png")
 
 
-# ---------------------------------------------------------------- Figure 9
+# ---------------------------------------------------------------- Figure 10
 # PR #2639: requirements deep-copied per Insert.
 def fig_pr2639():
     fig, ax = new_fig(1200, 620)
@@ -362,7 +403,7 @@ def fig_pr2639():
     save(fig, "pr2639-structure.png")
 
 
-# ---------------------------------------------------------------- Figure 10
+# ---------------------------------------------------------------- Figure 11
 # PR #2671: shared requirements, but dedup serializes on every Insert.
 def fig_pr2671():
     fig, ax = new_fig(1200, 620)
@@ -398,7 +439,7 @@ def fig_pr2671():
     save(fig, "pr2671-structure.png")
 
 
-# ---------------------------------------------------------------- Figure 11
+# ---------------------------------------------------------------- Figure 12
 # PR #3181: one topologyNodePool per NodePool shared by pointer + per-pod memo.
 def fig_pr3181():
     fig, ax = new_fig(1200, 650)
@@ -476,7 +517,7 @@ def fig_object_before():
     save(fig, "object-before.png")
 
 
-# ---------------------------------------------------------------- Figure 12
+# ---------------------------------------------------------------- Figure 13
 # Object-level view with PR #3181: us-east-1c is excluded from the domains,
 # all 4 pods land 2:2 across the reachable zones (one pod per node).
 def fig_object_after():
@@ -520,6 +561,7 @@ if __name__ == "__main__":
     fig_topologygroup_skew()
     fig_main_structure()
     fig_taint_duplication()
+    fig_foreachdomain_rescan()
     fig_timeline()
     fig_pr2639()
     fig_pr2671()
