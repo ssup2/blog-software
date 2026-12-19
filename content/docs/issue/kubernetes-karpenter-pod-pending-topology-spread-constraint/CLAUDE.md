@@ -21,9 +21,11 @@ PR #3181(작성자 본인 PR)을 분석하는 Issue 글.
 - 2026-12-19(3차): Insert 중복/ForEachDomain 재순회 이유를 풀어쓴 문단과 [Figure 8] foreachdomain-rescan 추가.
   timeline→9 ~ object-after→13으로 재번호.
 - 2026-12-19(4차): 예시 통일 — 두 NodePool 모두 Instance Type 5종(it-1~it-5) 고정, 전 그림을 이 기준으로
-  재작도하고 저장 데이터를 생략 없이 raw로 표기([[]], [T, T, T, T, T], [R2x5+R3x5] 나열). 본문 수치도
-  5/10/15/25 기준으로 갱신. 기본 시나리오는 Taint가 없어 수집 그림의 raw 값은 [[]](빈 집합 접힘)이고,
-  중복 누적 그림(7, 8)만 "3az에 Taint T 가정"을 유지.
+  재작도하고 저장 데이터를 생략 없이 raw로 표기([[]], [R2x5+R3x5] 나열). 본문 수치도 5/10/15/25 기준으로 갱신.
+  기본 시나리오는 Taint가 없어 수집 그림의 raw 값은 [[]](빈 집합 접힘).
+- 2026-12-19(5차): Taint 가정을 "3az에 NoSchedule Taint t-1, t-2 2개"로 세분화 (it-N과 동일한 이름 형식).
+  [Figure 7]에 2az(무Taint)를 함께 그려 1a/1b는 [[]] 접힘, 1c만 [t-1,t-2] x5 누적되는 대비를 한 그림에 담음.
+  [Figure 6]/[Figure 8]도 [[]]/t-1,t-2 표기로 통일. PR #2639 그림은 taints+requirements 필드를 함께 raw 표기.
 
 ## 재료 출처
 

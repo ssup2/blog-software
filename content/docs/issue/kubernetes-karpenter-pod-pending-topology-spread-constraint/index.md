@@ -136,15 +136,15 @@ func NewTopologyGroup(topologyType TopologyType, topologyKey string, pod *corev1
 
 {{< figure caption="[Figure 7] Insert() 함수의 동일 Taint 집합 중복 누적" src="images/taint-duplication.png" width="900px" >}}
 
-성능 측면의 비효율도 존재한다. main의 `Insert()` 함수는 전달받은 Taint 집합이 이미 등록된 집합과 동일한지 검사하지 않고 그대로 append하기 때문에, NodePool과 Instance Type의 조합마다 호출되면서 동일한 Taint 집합이 중복으로 누적된다. [Figure 7]과 같이 `3az` NodePool이 Taint 집합 T를 가진다고 가정하면, 정보로서는 Domain마다 하나면 충분한 T가 실제로는 세 Domain 각각에 Instance Type 수만큼 5번씩 쌓인다. 유일한 예외는 Taint가 없는 NodePool이 해당 Domain을 생성할 수 있는 경우로, 이때는 [Figure 3]과 같이 목록이 빈 Taint 집합 하나로 접히고 이후의 누적을 건너뛴다.
+성능 측면의 비효율도 존재한다. main의 `Insert()` 함수는 전달받은 Taint 집합이 이미 등록된 집합과 동일한지 검사하지 않고 그대로 append하기 때문에, NodePool과 Instance Type의 조합마다 호출되면서 동일한 Taint 집합이 중복으로 누적된다. [Figure 7]은 `3az` NodePool이 Scheduling을 금지하는 두 개의 Taint `t-1`, `t-2`를 가진다고 가정했을때의 누적 결과를 나타내고 있다. `3az` NodePool만 생성할 수 있는 `us-east-1c`에는 정보로서는 하나면 충분한 Taint 집합 `[t-1, t-2]`가 Instance Type 수만큼 5번 쌓인다. 반면 `us-east-1a`, `us-east-1b`는 Taint가 없는 `2az` NodePool도 생성할 수 있어서 목록이 빈 Taint 집합 하나로 접히고 이후의 누적을 건너뛰는데, 이 빈 집합 특수 처리가 main에 구현된 유일한 중복 방어이다.
 
-Insert() 함수가 같은 Taint 집합을 5번 전달받는 이유는 호출의 목적이 Taint 등록이 아니라 Domain 발견에 있기 때문이다. 생성 가능한 Zone은 Instance Type마다 다를 수 있으므로 buildDomainGroups() 함수는 Instance Type마다 Requirements 교집합을 다시 계산하는데, 5번의 교집합 결과가 모두 `us-east-1a`를 포함하면 `Insert("us-east-1a", T)` 호출도 5번 발생한다. Taint는 Instance Type과 무관한 NodePool 수준의 속성이라서 이 5번의 호출에는 매번 같은 Taint 집합 T가 실려 온다.
+Insert() 함수가 같은 Taint 집합을 5번 전달받는 이유는 호출의 목적이 Taint 등록이 아니라 Domain 발견에 있기 때문이다. 생성 가능한 Zone은 Instance Type마다 다를 수 있으므로 buildDomainGroups() 함수는 Instance Type마다 Requirements 교집합을 다시 계산하는데, 5번의 교집합 결과가 모두 `us-east-1c`를 포함하면 `Insert("us-east-1c", [t-1, t-2])` 호출도 5번 발생한다. Taint는 Instance Type과 무관한 NodePool 수준의 속성이라서 이 5번의 호출에는 매번 같은 Taint 집합이 실려 온다.
 
 Insert() 함수가 이 반복을 걸러내지 못하는 이유는 전달받는 정보가 Domain과 Taint뿐이라서 호출 주체가 같은 NodePool인지 알 수 없고, Slice인 Taint 집합의 동일 여부를 원소 단위로 비교하는 비용도 호출 횟수만큼 발생하기 때문이다. main은 이 비교를 포기하고 그대로 append하는 쪽을 선택했고, 결국 첫 호출만 새로운 정보를 더하며 나머지 4번은 같은 사실의 반복으로 쌓인다.
 
 {{< figure caption="[Figure 8] ForEachDomain() 함수의 적격/부적격 판정 비용 차이" src="images/foreachdomain-rescan.png" width="900px" >}}
 
-[Figure 8]은 T가 5번 쌓인 Domain을 두 종류의 Pod가 판정하는 과정을 나타내고 있다. `nodeTaintsPolicy: Honor` 판정에서 적격 결론은 Pod가 Tolerate하는 집합이 하나라도 존재함을 확인하면 되므로, T를 Tolerate하는 Pod는 첫번째 원소에서 검사에 성공하고 즉시 순회를 중단한다. 반면 부적격 결론은 목록의 모든 집합에 대한 실패를 확인해야만 내릴 수 있으므로, T를 Tolerate하지 못하는 Pod는 `us-east-1c` 하나를 제외하기 위해서 동일한 검사를 5번 실패해야 한다.
+[Figure 8]은 `[t-1, t-2]`가 5번 쌓인 `us-east-1c`를 두 종류의 Pod가 판정하는 과정을 나타내고 있다. `nodeTaintsPolicy: Honor` 판정에서 적격 결론은 Pod가 Tolerate하는 집합이 하나라도 존재함을 확인하면 되므로, `t-1`, `t-2`를 모두 Tolerate하는 Pod는 첫번째 원소에서 검사에 성공하고 즉시 순회를 중단한다. 반면 부적격 결론은 목록의 모든 집합에 대한 실패를 확인해야만 내릴 수 있으므로, 그렇지 못한 Pod는 `us-east-1c` 하나를 제외하기 위해서 동일한 검사를 5번 실패해야 한다.
 
 한 번 실패한 집합의 나머지 복사본을 건너뛰는 것도 불가능하다. 목록의 두번째 원소는 첫번째 원소와 내용이 같을 뿐 서로 독립적인 Taint Slice라서, 같다는 사실을 알려주는 표식이 자료구조 어디에도 없다. 같은지 확인하려면 Taint를 원소 단위로 비교해야 하는데 이 비교의 작업량이 Toleration 검사 자체와 비슷해서, 건너뛰기를 구현해도 5번의 순회 비용은 그대로 남는다. 어느 쪽이든 5번을 피할 수 없기 때문에 main은 비교 없이 검사를 반복하는 쪽을 선택한 것이다.
 

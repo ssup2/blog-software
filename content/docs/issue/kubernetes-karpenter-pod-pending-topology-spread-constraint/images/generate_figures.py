@@ -246,9 +246,9 @@ def fig_main_structure():
             ha="center", fontweight="bold")
     box(ax, 60, 70, 480, 170, NAVY, [
         "map[domain][][]Taint",
-        '"us-east-1a" -> [T, T, T, T, T]',
-        '"us-east-1b" -> [T, T, T, T, T]',
-        '"us-east-1c" -> [T, T, T, T, T]',
+        '"us-east-1a" -> [[]]',
+        '"us-east-1b" -> [[]]',
+        '"us-east-1c" -> [[]]',
     ])
 
     box(ax, 680, 70, 460, 170, GRAY, [
@@ -274,32 +274,43 @@ def fig_main_structure():
 # Duplicate accumulation: Insert() has no duplicate check, so the same taint
 # set is appended once per NodePool x InstanceType call for the same domain.
 def fig_taint_duplication():
-    fig, ax = new_fig(1200, 560)
+    fig, ax = new_fig(1200, 680)
 
-    box(ax, 60, 100, 360, 150, RED, [
-        "taints: T  (assumed)",
+    box(ax, 40, 70, 360, 150, OLIVE, [
+        "zones: us-east-1a, us-east-1b",
+        "instanceTypes:",
+        "it-1, it-2, it-3, it-4, it-5",
+        "taints: none",
+    ], title="NodePool 2az")
+    box(ax, 40, 300, 360, 150, RED, [
         "zones: us-east-1a, 1b, 1c",
         "instanceTypes:",
         "it-1, it-2, it-3, it-4, it-5",
+        "taints: [t-1, t-2]  (assumed)",
     ], title="NodePool 3az")
 
-    box(ax, 660, 90, 490, 180, NAVY, [
-        '"us-east-1a" -> [T, T, T, T, T]',
-        '"us-east-1b" -> [T, T, T, T, T]',
-        '"us-east-1c" -> [T, T, T, T, T]',
-    ], title="TopologyDomainGroup (main)", align="center")
+    box(ax, 540, 140, 620, 220, NAVY, [
+        '"us-east-1a" -> [[]]',
+        '"us-east-1b" -> [[]]',
+        '"us-east-1c" ->',
+        '   [[t-1,t-2],[t-1,t-2],[t-1,t-2],[t-1,t-2],[t-1,t-2]]',
+    ], title="TopologyDomainGroup (main)", fs=FS - 1)
 
-    arrow(ax, 420, 180, 660, 180, GRAY, "Insert(zone, T) x15",
-          lpos=0.5, loff=(0, -20))
+    arrow(ax, 400, 145, 540, 200, OLIVE, "Insert() x10",
+          lpos=0.5, loff=(0, -26))
+    arrow(ax, 400, 375, 540, 310, RED, "Insert(zone,\n[t-1,t-2]) x15",
+          lpos=0.5, loff=(0, 46))
 
-    ax.text(600, 380,
-            "Insert() never checks for duplicates -> one append per InstanceType",
+    ax.text(600, 490, "t-1, t-2 = two NoSchedule taints assumed on NodePool 3az",
+            color=GRAY, fontsize=FS, ha="center")
+    ax.text(600, 532,
+            "us-east-1a, 1b: taintless 2az collapses the list to [[]] -> duplicates cannot pile up",
             color=GRAY, fontsize=FS + 1, ha="center")
-    ax.text(600, 425,
-            "only the 1st T adds information - the other 4 are copies",
+    ax.text(600, 574,
+            "us-east-1c: only 3az produces it -> the same [t-1,t-2] is appended once per InstanceType",
             color=RED, fontsize=FS + 1, ha="center")
-    ax.text(600, 470,
-            "ForEachDomain() re-checks the same T up to 5 times per domain for every Pod",
+    ax.text(600, 616,
+            "ForEachDomain() re-checks the same [t-1,t-2] up to 5 times for every Pod",
             color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
     save(fig, "taint-duplication.png")
 
@@ -310,26 +321,28 @@ def fig_taint_duplication():
 def fig_foreachdomain_rescan():
     fig, ax = new_fig(1200, 640)
 
-    ax.text(60, 70, "case 1: Pod tolerates T", color=OLIVE, fontsize=FS + 1,
-            fontweight="bold", ha="left")
-    box(ax, 60, 90, 70, 60, NAVY, ["T"], align="center")
-    ax.text(95, 180, "pass", color=OLIVE, fontsize=FS, ha="center")
-    ax.text(170, 105, '"a tolerated set exists" is proven by the 1st element',
+    ax.text(60, 70, "case 1: Pod tolerates t-1 and t-2", color=OLIVE,
+            fontsize=FS + 1, fontweight="bold", ha="left")
+    box(ax, 60, 90, 110, 60, NAVY, ["t-1,t-2"], align="center")
+    ax.text(115, 180, "pass", color=OLIVE, fontsize=FS, ha="center")
+    ax.text(190, 105, '"a tolerated set exists" is proven by the 1st element',
             color=OLIVE, fontsize=FS, ha="left")
-    ax.text(170, 140, "-> break immediately: 1 check, domain eligible",
+    ax.text(190, 140, "-> break immediately: 1 check, domain eligible",
             color=OLIVE, fontsize=FS, ha="left")
 
-    ax.text(60, 265, "case 2: Pod does not tolerate T (us-east-1c)",
+    ax.text(60, 265, "case 2: Pod does not tolerate t-1, t-2 (us-east-1c)",
             color=RED, fontsize=FS + 1, fontweight="bold", ha="left")
-    for i, x in enumerate((60, 150, 240, 330, 420)):
-        box(ax, x, 285, 70, 60, NAVY, ["T"], align="center")
-        ax.text(x + 35, 375, "fail", color=RED, fontsize=FS, ha="center")
-        ax.text(x + 35, 405, f"#{i + 1}", color=GRAY, fontsize=FS - 2,
+    for i, x in enumerate((60, 190, 320, 450, 580)):
+        box(ax, x, 285, 110, 60, NAVY, ["t-1,t-2"], align="center")
+        ax.text(x + 55, 375, "fail", color=RED, fontsize=FS, ha="center")
+        ax.text(x + 55, 405, f"#{i + 1}", color=GRAY, fontsize=FS - 2,
                 ha="center")
 
-    ax.text(560, 300, '"no tolerated set" requires checking ALL elements',
+    ax.text(730, 300, '"no tolerated set" requires',
             color=RED, fontsize=FS, ha="left")
-    ax.text(560, 335, "-> 5 failures to exclude this one domain",
+    ax.text(730, 335, "checking ALL elements ->",
+            color=RED, fontsize=FS, ha="left")
+    ax.text(730, 370, "5 failures to exclude this domain",
             color=RED, fontsize=FS, ha="left")
 
     ax.text(600, 490,
