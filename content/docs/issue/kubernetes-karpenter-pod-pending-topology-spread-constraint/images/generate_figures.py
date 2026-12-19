@@ -449,10 +449,11 @@ def fig_pr2671():
     ], title="NodePool 3az")
 
     box(ax, 560, 120, 600, 220, NAVY, [
-        '"us-east-1a" -> [{&R2, taints}, {&R3, taints}]',
-        '"us-east-1b" -> [{&R2, taints}, {&R3, taints}]',
-        '"us-east-1c" -> [{&R3, taints}]',
-    ], title="map[domain][]DomainSource (PR #2671)", fs=FS - 1)
+        "domains: map[domain][]DomainSource",
+        '  "us-east-1a" -> [{&R2, taints}, {&R3, taints}]',
+        '  "us-east-1b" -> [{&R2, taints}, {&R3, taints}]',
+        '  "us-east-1c" -> [{&R3, taints}]',
+    ], title="TopologyDomainGroup (PR #2671)", fs=FS - 1)
 
     arrow(ax, 400, 145, 560, 190, OLIVE, "Insert() x10",
           lpos=0.5, loff=(0, -34))

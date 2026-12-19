@@ -206,7 +206,7 @@ func (t TopologyDomainGroup) Insert(domain string, nodePoolRequirements scheduli
 
 {{< figure caption="[Figure 11] PR #2671의 DomainSource 중복 제거와 CPU Regression" src="images/pr2671-structure.png" width="900px" >}}
 
-두번째 시도인 PR #2671은 Deep Copy를 제거하고 Domain별로 **DomainSource**를 저장하면서 Requirements는 참조로 공유하도록 개선하였다. 문제는 [Code 5]의 중복 제거 로직이다. `Insert()` 함수가 호출될때마다 `domainSourceKey()` 함수가 Requirements 전체를 문자열로 직렬화하고, 해당 Domain의 기존 DomainSource 전체와 비교한다. [Figure 11]과 같이 저장되는 DomainSource는 Domain당 NodePool 수만큼으로 줄었지만, 같은 시나리오에서 `us-east-1a` 하나에만 10번의 직렬화와 비교가 발생하며, NodePool과 Instance Type 수가 늘어나면 이 비용이 함께 늘어난다.
+두번째 시도인 PR #2671은 Deep Copy를 제거하고 Requirements를 참조로 공유하는 **DomainSource**를 도입하였다. TopologyDomainGroup은 Domain을 Key로 두고 해당 Domain을 생성할 수 있는 NodePool별 DomainSource 목록을 Value로 저장하는 `domains` Map을 감싼 구조로 바뀐다. 문제는 [Code 5]의 중복 제거 로직이다. `Insert()` 함수가 호출될때마다 `domainSourceKey()` 함수가 Requirements 전체를 문자열로 직렬화하고, 해당 Domain의 기존 DomainSource 전체와 비교한다. [Figure 11]과 같이 저장되는 DomainSource는 Domain당 NodePool 수만큼으로 줄었지만, 같은 시나리오에서 `us-east-1a` 하나에만 10번의 직렬화와 비교가 발생하며, NodePool과 Instance Type 수가 늘어나면 이 비용이 함께 늘어난다.
 
 v1.11.0에 포함되어 배포된 이후 NodePool 수에 비례하여 Karpenter Controller의 CPU 사용량이 2배에서 20배까지 증가하는 Regression이 Issue #2954로 보고되었고, PR #2957을 통해서 Revert되었다. 기존 Benchmark가 하나의 NodePool만 이용했기 때문에 두 번의 Regression 모두 머지 전에 발견되지 못했다.
 
