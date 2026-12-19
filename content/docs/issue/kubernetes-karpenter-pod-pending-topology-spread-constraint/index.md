@@ -173,7 +173,7 @@ func (t TopologyDomainGroup) Insert(domain string, requirements scheduling.Requi
 
 {{< figure caption="[Figure 10] PR #2639의 Requirements Deep Copy 누적과 Memory Regression" src="images/pr2639-structure.png" width="900px" >}}
 
-첫번째 시도인 PR #2639는 Domain별로 Taint와 함께 NodePool의 Requirements도 저장하도록 수정하였다. [Code 4]와 같이 `Insert()` 함수가 호출될때마다 `Clone()` 함수를 통해서 Requirements 전체를 Deep Copy하여 누적하는 방식이다. [Figure 10]과 같이 `Insert()` 함수는 NodePool, Instance Type, Domain의 조합마다 호출되기 때문에, [Figure 1]의 시나리오에서는 Instance Type 5종만으로도 Requirements 복사본이 25개 생기며, Deep Copy 횟수는 조합 수에 비례하여 증가한다.
+첫번째 시도인 PR #2639는 Domain별로 Taint와 함께 NodePool의 Requirements도 저장하도록 수정하였다. [Code 4]와 같이 `Insert()` 함수가 호출될때마다 `Clone()` 함수를 통해서 Requirements 전체를 Deep Copy하여 누적하는 방식이다. [Figure 10]과 같이 `Insert()` 함수는 NodePool, Instance Type, Domain의 조합마다 호출되기 때문에, [Figure 1]의 시나리오에서는 Instance Type 5종만으로도 Requirements 복사본이 25개 생기며, Deep Copy 횟수는 조합 수에 비례하여 증가한다. Taint는 main과 동일한 방식으로 함께 저장되어 Taint가 없으면 빈 집합 하나로 접히지만, Requirements는 Taint 유무와 무관하게 호출마다 누적되기 때문에 [Figure 1]의 시나리오에서도 Memory 비용이 그대로 발생한다.
 
 v1.8.4에 포함되어 배포된 이후 Karpenter Controller의 Memory 사용량이 300MB에서 1.6GB까지 5배 이상 증가하는 Regression이 Issue #2779로 보고되었고, PR #2797을 통해서 Revert되었다.
 

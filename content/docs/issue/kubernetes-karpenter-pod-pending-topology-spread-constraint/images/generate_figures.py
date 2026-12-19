@@ -394,18 +394,22 @@ def fig_pr2639():
         "it-1, it-2, it-3, it-4, it-5",
     ], title="NodePool 3az")
 
-    box(ax, 560, 120, 600, 220, NAVY, [
-        '"us-east-1a" -> [R2,R2,R2,R2,R2,R3,R3,R3,R3,R3]',
-        '"us-east-1b" -> [R2,R2,R2,R2,R2,R3,R3,R3,R3,R3]',
-        '"us-east-1c" -> [R3,R3,R3,R3,R3]',
+    box(ax, 560, 100, 600, 280, NAVY, [
+        '"us-east-1a" -> { taints: [[]],',
+        '   requirements: [R2,R2,R2,R2,R2,R3,R3,R3,R3,R3] }',
+        '"us-east-1b" -> { taints: [[]],',
+        '   requirements: [R2,R2,R2,R2,R2,R3,R3,R3,R3,R3] }',
+        '"us-east-1c" -> { taints: [[]],',
+        '   requirements: [R3,R3,R3,R3,R3] }',
     ], title="TopologyDomainGroup (PR #2639)", fs=FS - 1)
 
-    arrow(ax, 400, 145, 560, 190, OLIVE, "Insert() +\nClone() x10",
+    arrow(ax, 400, 145, 560, 180, OLIVE, "Insert() +\nClone() x10",
           lpos=0.5, loff=(0, -48))
-    arrow(ax, 400, 345, 560, 280, RED, "Insert() +\nClone() x15",
+    arrow(ax, 400, 345, 560, 320, RED, "Insert() +\nClone() x15",
           lpos=0.5, loff=(0, 52))
 
-    ax.text(600, 460, "every Insert() deep-copies the full Requirements:",
+    ax.text(600, 460,
+            "taints: same empty-set collapse as main, but requirements.Clone() runs on EVERY call",
             color=GRAY, fontsize=FS + 1, ha="center")
     ax.text(600, 505,
             "clones = NodePool x InstanceType x zone = 25 with just 2 NodePools x 5 InstanceTypes",
