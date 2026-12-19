@@ -194,6 +194,11 @@ func domainSourceKey(requirements scheduling.Requirements, taints []v1.Taint) st
 
 func (t TopologyDomainGroup) Insert(domain string, nodePoolRequirements scheduling.Requirements, taints ...v1.Taint) {
 	...
+	source := DomainSource{
+		NodePoolRequirements: nodePoolRequirements,
+		Taints:               taints,
+	}
+
 	key := domainSourceKey(nodePoolRequirements, taints)
 	for _, existing := range t.domains[domain] {
 		if domainSourceKey(existing.NodePoolRequirements, existing.Taints) == key {

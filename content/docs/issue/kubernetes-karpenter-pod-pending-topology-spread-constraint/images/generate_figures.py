@@ -487,11 +487,12 @@ def fig_pr3181():
     ax.text(225, 450, "one per NodePool - not per InstanceType,\nbuilt once per scheduling loop",
             color=GRAY, fontsize=FS, ha="center", va="top")
 
-    box(ax, 560, 110, 330, 220, NAVY, [
-        '"us-east-1a" -> [*2az, *3az]',
-        '"us-east-1b" -> [*2az, *3az]',
-        '"us-east-1c" -> [*3az]',
-    ], title="map[domain][]*topologyNodePool")
+    box(ax, 560, 110, 400, 220, NAVY, [
+        "map[domain][]*topologyNodePool",
+        '  "us-east-1a" -> [*2az, *3az]',
+        '  "us-east-1b" -> [*2az, *3az]',
+        '  "us-east-1c" -> [*3az]',
+    ], title="TopologyDomainGroup (PR #3181)", fs=FS - 1)
     arrow(ax, 560, 170, 390, 130, OLIVE, "shared by pointer", lpos=0.5,
           loff=(0, -18))
     arrow(ax, 560, 290, 390, 345, RED)
@@ -501,7 +502,7 @@ def fig_pr3181():
         "one taint + requirements evaluation per NodePool, memoized across all domains",
         "pod with nodeSelector pool: 2az -> *3az not eligible -> us-east-1c excluded",
     ], title="ForEachDomain(pod)")
-    arrow(ax, 725, 330, 725, 490, NAVY)
+    arrow(ax, 760, 330, 760, 490, NAVY)
 
     ax.text(1045, 400, "Insert dedup: compare with\nlast producer pointer, O(1)",
             color=GRAY, fontsize=FS - 1, ha="center", va="center")
