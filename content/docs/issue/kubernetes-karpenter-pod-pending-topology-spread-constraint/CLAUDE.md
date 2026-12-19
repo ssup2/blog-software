@@ -18,8 +18,12 @@ PR #3181(작성자 본인 PR)을 분석하는 Issue 글.
 - 2026-12-19(2차): 그림 통일 — taint-duplication을 3az 기준으로, pr2639/pr2671을 2az/3az 시나리오 기준
   (Insert x100/x150, 복사본 250개)으로 재작도, pr3181에 Pod 필터링(us-east-1c 제외) 라인 추가.
   4.1/4.2/5장 제목을 접근 방식이 드러나게 구체화.
-- 2026-12-19(3차): Insert 중복/ForEachDomain 재순회 이유를 풀어쓴 문단과 [Figure 8] foreachdomain-rescan
-  (적격 1회 vs 부적격 50회 실패) 추가. timeline→9 ~ object-after→13으로 재번호.
+- 2026-12-19(3차): Insert 중복/ForEachDomain 재순회 이유를 풀어쓴 문단과 [Figure 8] foreachdomain-rescan 추가.
+  timeline→9 ~ object-after→13으로 재번호.
+- 2026-12-19(4차): 예시 통일 — 두 NodePool 모두 Instance Type 5종(it-1~it-5) 고정, 전 그림을 이 기준으로
+  재작도하고 저장 데이터를 생략 없이 raw로 표기([[]], [T, T, T, T, T], [R2x5+R3x5] 나열). 본문 수치도
+  5/10/15/25 기준으로 갱신. 기본 시나리오는 Taint가 없어 수집 그림의 raw 값은 [[]](빈 집합 접힘)이고,
+  중복 누적 그림(7, 8)만 "3az에 Taint T 가정"을 유지.
 
 ## 재료 출처
 

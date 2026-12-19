@@ -78,13 +78,17 @@ def fig_issue_scenario():
         "  DoNotSchedule, Honor",
     ], title="Pod (Deployment)")
 
-    box(ax, 450, 60, 290, 90, OLIVE, [
+    box(ax, 450, 50, 300, 120, OLIVE, [
         "pool: 2az",
         "zones: us-east-1a, us-east-1b",
+        "instanceTypes:",
+        "it-1, it-2, it-3, it-4, it-5",
     ], title="NodePool 2az")
-    box(ax, 450, 230, 290, 90, RED, [
+    box(ax, 450, 220, 300, 120, RED, [
         "pool: 3az",
         "zones: us-east-1a, 1b, 1c",
+        "instanceTypes:",
+        "it-1, it-2, it-3, it-4, it-5",
     ], title="NodePool 3az")
 
     arrow(ax, 340, 120, 450, 105, OLIVE, "schedulable", lpos=0.45, loff=(0, -16))
@@ -115,32 +119,39 @@ def fig_issue_scenario():
 # Collection result: every NodePool inserts its taints under every domain it
 # can produce, so us-east-1c enters the map from the incompatible 3az pool.
 def fig_domain_collection():
-    fig, ax = new_fig(1200, 520)
+    fig, ax = new_fig(1200, 580)
 
-    box(ax, 60, 90, 330, 110, OLIVE, [
+    box(ax, 40, 70, 360, 150, OLIVE, [
         "zones: us-east-1a, us-east-1b",
-        "taints of 2az",
+        "instanceTypes:",
+        "it-1, it-2, it-3, it-4, it-5",
+        "taints: none",
     ], title="NodePool 2az")
-    box(ax, 60, 290, 330, 110, RED, [
+    box(ax, 40, 290, 360, 150, RED, [
         "zones: us-east-1a, 1b, 1c",
-        "taints of 3az",
+        "instanceTypes:",
+        "it-1, it-2, it-3, it-4, it-5",
+        "taints: none",
     ], title="NodePool 3az")
 
-    box(ax, 620, 140, 530, 180, NAVY, [
-        '"us-east-1a" -> [2az taints, 3az taints]',
-        '"us-east-1b" -> [2az taints, 3az taints]',
-        '"us-east-1c" -> [3az taints]',
+    box(ax, 620, 160, 530, 180, NAVY, [
+        '"us-east-1a" -> [[]]',
+        '"us-east-1b" -> [[]]',
+        '"us-east-1c" -> [[]]',
     ], title="TopologyDomainGroup (zone)")
 
-    arrow(ax, 390, 145, 620, 190, OLIVE, "Insert(1a, 1b)", lpos=0.45,
-          loff=(0, -20))
-    arrow(ax, 390, 345, 620, 280, RED, "Insert(1a, 1b, 1c)", lpos=0.45,
-          loff=(0, 26))
+    arrow(ax, 400, 145, 620, 210, OLIVE, "Insert() x10", lpos=0.5,
+          loff=(0, -24))
+    arrow(ax, 400, 365, 620, 300, RED, "Insert() x15", lpos=0.5,
+          loff=(0, 32))
 
-    ax.text(600, 420,
-            "Insert() runs for every NodePool x InstanceType combination - no Pod involved",
+    ax.text(600, 460,
+            "Insert() runs per NodePool x InstanceType x zone = 25 calls, no Pod involved",
             color=GRAY, fontsize=FS + 1, ha="center")
-    ax.text(600, 465,
+    ax.text(600, 500,
+            "no taints -> every call stores the empty taint set, kept as a single [[]]",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    ax.text(600, 540,
             "us-east-1c enters the map although only NodePool 3az can produce it",
             color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
     save(fig, "domain-collection.png")
@@ -153,15 +164,15 @@ def fig_domain_seeding():
     fig, ax = new_fig(1200, 560)
 
     box(ax, 40, 90, 380, 170, NAVY, [
-        '"us-east-1a" -> taints of 2az, 3az',
-        '"us-east-1b" -> taints of 2az, 3az',
-        '"us-east-1c" -> taints of 3az',
+        '"us-east-1a" -> [[]]',
+        '"us-east-1b" -> [[]]',
+        '"us-east-1c" -> [[]]',
     ], title="TopologyDomainGroup")
 
     box(ax, 490, 90, 320, 170, OLIVE, [
         "taint check only:",
-        "pod tolerates any taint",
-        "set of the domain?",
+        "the empty taint set is",
+        "always tolerated -> all pass",
     ], title="ForEachDomain(pod, policy, f)", align="center")
 
     box(ax, 880, 90, 280, 170, NAVY, [
@@ -235,9 +246,9 @@ def fig_main_structure():
             ha="center", fontweight="bold")
     box(ax, 60, 70, 480, 170, NAVY, [
         "map[domain][][]Taint",
-        '"us-east-1a" -> [taints, taints, ...]',
-        '"us-east-1b" -> [taints, taints, ...]',
-        '"us-east-1c" -> [taints]',
+        '"us-east-1a" -> [T, T, T, T, T]',
+        '"us-east-1b" -> [T, T, T, T, T]',
+        '"us-east-1c" -> [T, T, T, T, T]',
     ])
 
     box(ax, 680, 70, 460, 170, GRAY, [
@@ -263,31 +274,32 @@ def fig_main_structure():
 # Duplicate accumulation: Insert() has no duplicate check, so the same taint
 # set is appended once per NodePool x InstanceType call for the same domain.
 def fig_taint_duplication():
-    fig, ax = new_fig(1200, 540)
+    fig, ax = new_fig(1200, 560)
 
-    box(ax, 60, 110, 340, 160, RED, [
+    box(ax, 60, 100, 360, 150, RED, [
         "taints: T  (assumed)",
         "zones: us-east-1a, 1b, 1c",
-        "50 InstanceTypes",
+        "instanceTypes:",
+        "it-1, it-2, it-3, it-4, it-5",
     ], title="NodePool 3az")
 
-    box(ax, 660, 100, 490, 180, NAVY, [
-        '"us-east-1a" -> [T, T, ... x50]',
-        '"us-east-1b" -> [T, T, ... x50]',
-        '"us-east-1c" -> [T, T, ... x50]',
+    box(ax, 660, 90, 490, 180, NAVY, [
+        '"us-east-1a" -> [T, T, T, T, T]',
+        '"us-east-1b" -> [T, T, T, T, T]',
+        '"us-east-1c" -> [T, T, T, T, T]',
     ], title="TopologyDomainGroup (main)", align="center")
 
-    arrow(ax, 400, 190, 660, 190, GRAY, "Insert(zone, T) x150",
+    arrow(ax, 420, 180, 660, 180, GRAY, "Insert(zone, T) x15",
           lpos=0.5, loff=(0, -20))
 
-    ax.text(600, 370,
-            "Insert() never checks for duplicates -> appends on every NodePool x InstanceType call",
+    ax.text(600, 380,
+            "Insert() never checks for duplicates -> one append per InstanceType",
             color=GRAY, fontsize=FS + 1, ha="center")
-    ax.text(600, 415,
-            "drawn once per domain in the collection figure, stored 50 times in reality",
+    ax.text(600, 425,
+            "only the 1st T adds information - the other 4 are copies",
             color=RED, fontsize=FS + 1, ha="center")
-    ax.text(600, 460,
-            "ForEachDomain() re-checks the same taint set up to 50 times per domain for every Pod",
+    ax.text(600, 470,
+            "ForEachDomain() re-checks the same T up to 5 times per domain for every Pod",
             color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
     save(fig, "taint-duplication.png")
 
@@ -309,17 +321,15 @@ def fig_foreachdomain_rescan():
 
     ax.text(60, 265, "case 2: Pod does not tolerate T (us-east-1c)",
             color=RED, fontsize=FS + 1, fontweight="bold", ha="left")
-    for x in (60, 150, 240, 330):
+    for i, x in enumerate((60, 150, 240, 330, 420)):
         box(ax, x, 285, 70, 60, NAVY, ["T"], align="center")
         ax.text(x + 35, 375, "fail", color=RED, fontsize=FS, ha="center")
-    ax.text(445, 320, "...", color=NAVY, fontsize=FS + 4, ha="center")
-    box(ax, 500, 285, 70, 60, NAVY, ["T"], align="center")
-    ax.text(535, 375, "fail", color=RED, fontsize=FS, ha="center")
-    ax.text(535, 405, "#50", color=GRAY, fontsize=FS - 2, ha="center")
+        ax.text(x + 35, 405, f"#{i + 1}", color=GRAY, fontsize=FS - 2,
+                ha="center")
 
-    ax.text(650, 300, '"no tolerated set" requires checking ALL elements',
+    ax.text(560, 300, '"no tolerated set" requires checking ALL elements',
             color=RED, fontsize=FS, ha="left")
-    ax.text(650, 335, "-> 50 failures to exclude this one domain",
+    ax.text(560, 335, "-> 5 failures to exclude this one domain",
             color=RED, fontsize=FS, ha="left")
 
     ax.text(600, 490,
@@ -371,34 +381,36 @@ def fig_timeline():
 # ---------------------------------------------------------------- Figure 10
 # PR #2639: requirements deep-copied per Insert.
 def fig_pr2639():
-    fig, ax = new_fig(1200, 620)
+    fig, ax = new_fig(1200, 640)
 
-    box(ax, 60, 90, 340, 110, OLIVE, [
+    box(ax, 40, 80, 360, 130, OLIVE, [
         "requirements R2, taints",
-        "50 InstanceTypes",
+        "instanceTypes:",
+        "it-1, it-2, it-3, it-4, it-5",
     ], title="NodePool 2az")
-    box(ax, 60, 290, 340, 110, RED, [
+    box(ax, 40, 290, 360, 130, RED, [
         "requirements R3, taints",
-        "50 InstanceTypes",
+        "instanceTypes:",
+        "it-1, it-2, it-3, it-4, it-5",
     ], title="NodePool 3az")
 
-    box(ax, 620, 120, 530, 220, NAVY, [
-        '"us-east-1a" -> taints + [R2 x50, R3 x50]',
-        '"us-east-1b" -> taints + [R2 x50, R3 x50]',
-        '"us-east-1c" -> taints + [R3 x50]',
-    ], title="TopologyDomainGroup (PR #2639)")
+    box(ax, 560, 120, 600, 220, NAVY, [
+        '"us-east-1a" -> [R2,R2,R2,R2,R2,R3,R3,R3,R3,R3]',
+        '"us-east-1b" -> [R2,R2,R2,R2,R2,R3,R3,R3,R3,R3]',
+        '"us-east-1c" -> [R3,R3,R3,R3,R3]',
+    ], title="TopologyDomainGroup (PR #2639)", fs=FS - 1)
 
-    arrow(ax, 400, 145, 620, 190, OLIVE, "Insert() + Clone() x100",
-          lpos=0.5, loff=(0, -34))
-    arrow(ax, 400, 345, 620, 280, RED, "Insert() + Clone() x150",
-          lpos=0.5, loff=(0, 40))
+    arrow(ax, 400, 145, 560, 190, OLIVE, "Insert() +\nClone() x10",
+          lpos=0.5, loff=(0, -48))
+    arrow(ax, 400, 345, 560, 280, RED, "Insert() +\nClone() x15",
+          lpos=0.5, loff=(0, 52))
 
-    ax.text(600, 440, "every Insert() deep-copies the full Requirements:",
+    ax.text(600, 460, "every Insert() deep-copies the full Requirements:",
             color=GRAY, fontsize=FS + 1, ha="center")
-    ax.text(600, 485,
-            "clones = NodePool x InstanceType x Domain = 250 with just two NodePools",
+    ax.text(600, 505,
+            "clones = NodePool x InstanceType x zone = 25 with just 2 NodePools x 5 InstanceTypes",
             color=GRAY, fontsize=FS + 1, ha="center")
-    ax.text(600, 545, "memory regression: 300MB -> 1.6GB (#2779), reverted by #2797",
+    ax.text(600, 565, "memory regression: 300MB -> 1.6GB (#2779), reverted by #2797",
             color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
     save(fig, "pr2639-structure.png")
 
@@ -406,35 +418,37 @@ def fig_pr2639():
 # ---------------------------------------------------------------- Figure 11
 # PR #2671: shared requirements, but dedup serializes on every Insert.
 def fig_pr2671():
-    fig, ax = new_fig(1200, 620)
+    fig, ax = new_fig(1200, 640)
 
-    box(ax, 60, 90, 340, 110, OLIVE, [
+    box(ax, 40, 80, 360, 130, OLIVE, [
         "requirements R2 (shared ref)",
-        "50 InstanceTypes",
+        "instanceTypes:",
+        "it-1, it-2, it-3, it-4, it-5",
     ], title="NodePool 2az")
-    box(ax, 60, 290, 340, 110, RED, [
+    box(ax, 40, 290, 360, 130, RED, [
         "requirements R3 (shared ref)",
-        "50 InstanceTypes",
+        "instanceTypes:",
+        "it-1, it-2, it-3, it-4, it-5",
     ], title="NodePool 3az")
 
-    box(ax, 620, 120, 530, 220, NAVY, [
-        '"us-east-1a" -> [{&R2}, {&R3}]',
-        '"us-east-1b" -> [{&R2}, {&R3}]',
-        '"us-east-1c" -> [{&R3}]',
-    ], title="map[domain][]DomainSource (PR #2671)")
+    box(ax, 560, 120, 600, 220, NAVY, [
+        '"us-east-1a" -> [{&R2, taints}, {&R3, taints}]',
+        '"us-east-1b" -> [{&R2, taints}, {&R3, taints}]',
+        '"us-east-1c" -> [{&R3, taints}]',
+    ], title="map[domain][]DomainSource (PR #2671)", fs=FS - 1)
 
-    arrow(ax, 400, 145, 620, 190, OLIVE, "Insert() x100",
+    arrow(ax, 400, 145, 560, 190, OLIVE, "Insert() x10",
           lpos=0.5, loff=(0, -34))
-    arrow(ax, 400, 345, 620, 280, RED, "Insert() x150",
+    arrow(ax, 400, 345, 560, 280, RED, "Insert() x15",
           lpos=0.5, loff=(0, 40))
 
-    ax.text(600, 440,
-            "sources are deduped by domainSourceKey(), but every Insert() still",
+    ax.text(600, 460,
+            "only 2 sources stored per domain, but all 10 Insert() calls on us-east-1a",
             color=GRAY, fontsize=FS + 1, ha="center")
-    ax.text(600, 485,
-            "serializes requirements.String() and scans the existing sources",
+    ax.text(600, 505,
+            "serialize requirements.String() and scan the existing sources",
             color=GRAY, fontsize=FS + 1, ha="center")
-    ax.text(600, 545, "CPU regression: 2x ~ 20x, grows with NodePools (#2954), reverted by #2957",
+    ax.text(600, 565, "CPU regression: 2x ~ 20x, grows with NodePools (#2954), reverted by #2957",
             color=RED, fontsize=FS + 1, ha="center", fontweight="bold")
     save(fig, "pr2671-structure.png")
 
@@ -452,7 +466,7 @@ def fig_pr3181():
         "requirements (+ nodepool label)",
         "taints",
     ], title="topologyNodePool 3az")
-    ax.text(225, 450, "one per NodePool,\nbuilt once per scheduling loop",
+    ax.text(225, 450, "one per NodePool - not per InstanceType,\nbuilt once per scheduling loop",
             color=GRAY, fontsize=FS, ha="center", va="top")
 
     box(ax, 560, 110, 330, 220, NAVY, [

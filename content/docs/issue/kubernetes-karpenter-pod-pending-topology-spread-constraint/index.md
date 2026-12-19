@@ -9,7 +9,7 @@ kubernetes-sigs/karpenter의 Issue #2227 분석과 해결 PR 작업 내용을 �
 
 {{< figure caption="[Figure 1] Topology Spread Constraint 평가시 도달 불가능한 Zone이 카운트되는 시나리오" src="images/issue-scenario.png" width="900px" >}}
 
-**Karpenter**가 Topology Spread Constraint를 평가할때 Pod가 실제로 이용할 수 있는 NodePool의 Zone만이 아니라, Kubernetes Cluster의 모든 NodePool이 생성할 수 있는 모든 Zone을 Topology Domain으로 카운트하는 Issue가 존재한다. [Figure 1]은 Issue가 발생하는 시나리오를 나타내고 있다. `2az` NodePool은 2개의 Zone을, `3az` NodePool은 3개의 Zone을 생성할 수 있고, Pod는 `nodeSelector`를 통해서 `2az` NodePool만 이용할 수 있는 상태이다.
+**Karpenter**가 Topology Spread Constraint를 평가할때 Pod가 실제로 이용할 수 있는 NodePool의 Zone만이 아니라, Kubernetes Cluster의 모든 NodePool이 생성할 수 있는 모든 Zone을 Topology Domain으로 카운트하는 Issue가 존재한다. [Figure 1]은 Issue가 발생하는 시나리오를 나타내고 있다. `2az` NodePool은 2개의 Zone을, `3az` NodePool은 3개의 Zone을 생성할 수 있고, 두 NodePool 모두 `it-1`부터 `it-5`까지 5종의 Instance Type을 이용할 수 있으며, Pod는 `nodeSelector`를 통해서 `2az` NodePool만 이용할 수 있는 상태이다. 이후 등장하는 수집, 판정 예시는 모두 이 구성을 기준으로 한다.
 
 {{< figure caption="[Figure 2] Issue 발생시 Zone, Node, Pod Object 배치 상태" src="images/object-before.png" width="900px" >}}
 
@@ -56,7 +56,7 @@ Karpenter는 이를 위해서 Scheduling Loop마다 `buildDomainGroups()` 함수
 
 {{< figure caption="[Figure 3] NodePool별 Taint 집합이 TopologyDomainGroup으로 수집된 결과" src="images/domain-collection.png" width="900px" >}}
 
-[Figure 3]은 [Figure 1]의 시나리오가 TopologyDomainGroup으로 수집된 결과를 나타내고 있다. 두 NodePool이 모두 생성할 수 있는 `us-east-1a`, `us-east-1b`에는 `2az`, `3az` NodePool 양쪽의 Taint 집합이 함께 쌓이고, `3az` NodePool만 생성할 수 있는 `us-east-1c`에는 `3az` NodePool의 Taint 집합만 쌓인다.
+[Figure 3]은 [Figure 1]의 시나리오가 TopologyDomainGroup으로 수집된 결과를 나타내고 있다. Insert() 함수는 NodePool, Instance Type, Zone의 조합마다 호출되어 `2az` NodePool이 10번, `3az` NodePool이 15번 호출하며, Pod가 이용할 수 없는 `3az` NodePool만 생성할 수 있는 `us-east-1c`도 Map의 Key로 등록된다. 두 NodePool 모두 Taint가 없기 때문에 각 Domain의 값에는 빈 Taint 집합 하나만 `[[]]` 형태로 저장된다.
 
 ```go {caption="[Code 2] TopologyDomainGroup을 구성하는 buildDomainGroups() 함수"}
 func buildDomainGroups(nodePools []*v1.NodePool, instanceTypes map[string][]*cloudprovider.InstanceType) map[string]TopologyDomainGroup {
@@ -124,7 +124,7 @@ func NewTopologyGroup(topologyType TopologyType, topologyKey string, pod *corev1
 
 {{< figure caption="[Figure 4] ForEachDomain() 함수와 Callback을 통한 Domain Seeding 과정" src="images/domain-seeding.png" width="900px" >}}
 
-[Figure 4]는 [Figure 1]의 시나리오에서 Domain이 seed되는 과정을 나타내고 있다. 두 NodePool 모두 Taint가 없는 시나리오이므로 세 Domain 전부 Taint 판정을 통과하고, Pod가 `nodeSelector` 때문에 도달할 수 없는 `us-east-1c`에 대해서도 `f`가 호출되어 count 0으로 등록된다.
+[Figure 4]는 [Figure 1]의 시나리오에서 Domain이 seed되는 과정을 나타내고 있다. 두 NodePool 모두 Taint가 없어서 모든 Domain의 값이 빈 Taint 집합뿐이고, 빈 집합은 모든 Pod가 Tolerate하므로 세 Domain 전부 판정을 통과한다. 그래서 Pod가 `nodeSelector` 때문에 도달할 수 없는 `us-east-1c`에 대해서도 `f`가 호출되어 count 0으로 등록된다.
 
 {{< figure caption="[Figure 5] TopologyGroup의 count 갱신과 skew 계산" src="images/topologygroup-skew.png" width="900px" >}}
 
@@ -136,17 +136,17 @@ func NewTopologyGroup(topologyType TopologyType, topologyKey string, pod *corev1
 
 {{< figure caption="[Figure 7] Insert() 함수의 동일 Taint 집합 중복 누적" src="images/taint-duplication.png" width="900px" >}}
 
-성능 측면의 비효율도 존재한다. main의 `Insert()` 함수는 전달받은 Taint 집합이 이미 등록된 집합과 동일한지 검사하지 않고 그대로 append하기 때문에, NodePool과 Instance Type의 조합마다 호출되면서 동일한 Taint 집합이 중복으로 누적된다. [Figure 7]과 같이 `3az` NodePool이 Taint 집합 T를 가진 채 Instance Type 50종을 이용한다고 가정하면, [Figure 3]에 Domain마다 하나로 그려진 `3az` NodePool의 Taint 집합이 실제로는 세 Domain 각각에 50번씩 쌓인다. 유일한 예외는 Taint가 없는 NodePool이 해당 Domain을 생성할 수 있는 경우로, 이때는 목록이 빈 Taint 집합 하나로 접히고 이후의 누적을 건너뛴다.
+성능 측면의 비효율도 존재한다. main의 `Insert()` 함수는 전달받은 Taint 집합이 이미 등록된 집합과 동일한지 검사하지 않고 그대로 append하기 때문에, NodePool과 Instance Type의 조합마다 호출되면서 동일한 Taint 집합이 중복으로 누적된다. [Figure 7]과 같이 `3az` NodePool이 Taint 집합 T를 가진다고 가정하면, 정보로서는 Domain마다 하나면 충분한 T가 실제로는 세 Domain 각각에 Instance Type 수만큼 5번씩 쌓인다. 유일한 예외는 Taint가 없는 NodePool이 해당 Domain을 생성할 수 있는 경우로, 이때는 [Figure 3]과 같이 목록이 빈 Taint 집합 하나로 접히고 이후의 누적을 건너뛴다.
 
-Insert() 함수가 같은 Taint 집합을 50번 전달받는 이유는 호출의 목적이 Taint 등록이 아니라 Domain 발견에 있기 때문이다. 생성 가능한 Zone은 Instance Type마다 다를 수 있으므로 buildDomainGroups() 함수는 Instance Type마다 Requirements 교집합을 다시 계산하는데, 50번의 교집합 결과가 모두 `us-east-1a`를 포함하면 `Insert("us-east-1a", T)` 호출도 50번 발생한다. Taint는 Instance Type과 무관한 NodePool 수준의 속성이라서 이 50번의 호출에는 매번 같은 Taint 집합 T가 실려 온다.
+Insert() 함수가 같은 Taint 집합을 5번 전달받는 이유는 호출의 목적이 Taint 등록이 아니라 Domain 발견에 있기 때문이다. 생성 가능한 Zone은 Instance Type마다 다를 수 있으므로 buildDomainGroups() 함수는 Instance Type마다 Requirements 교집합을 다시 계산하는데, 5번의 교집합 결과가 모두 `us-east-1a`를 포함하면 `Insert("us-east-1a", T)` 호출도 5번 발생한다. Taint는 Instance Type과 무관한 NodePool 수준의 속성이라서 이 5번의 호출에는 매번 같은 Taint 집합 T가 실려 온다.
 
-Insert() 함수가 이 반복을 걸러내지 못하는 이유는 전달받는 정보가 Domain과 Taint뿐이라서 호출 주체가 같은 NodePool인지 알 수 없고, Slice인 Taint 집합의 동일 여부를 원소 단위로 비교하는 비용도 호출 횟수만큼 발생하기 때문이다. main은 이 비교를 포기하고 그대로 append하는 쪽을 선택했고, 결국 첫 호출만 새로운 정보를 더하며 나머지 49번은 같은 사실의 반복으로 쌓인다.
+Insert() 함수가 이 반복을 걸러내지 못하는 이유는 전달받는 정보가 Domain과 Taint뿐이라서 호출 주체가 같은 NodePool인지 알 수 없고, Slice인 Taint 집합의 동일 여부를 원소 단위로 비교하는 비용도 호출 횟수만큼 발생하기 때문이다. main은 이 비교를 포기하고 그대로 append하는 쪽을 선택했고, 결국 첫 호출만 새로운 정보를 더하며 나머지 4번은 같은 사실의 반복으로 쌓인다.
 
 {{< figure caption="[Figure 8] ForEachDomain() 함수의 적격/부적격 판정 비용 차이" src="images/foreachdomain-rescan.png" width="900px" >}}
 
-[Figure 8]은 T가 50번 쌓인 Domain을 두 종류의 Pod가 판정하는 과정을 나타내고 있다. `nodeTaintsPolicy: Honor` 판정에서 적격 결론은 Pod가 Tolerate하는 집합이 하나라도 존재함을 확인하면 되므로, T를 Tolerate하는 Pod는 첫번째 원소에서 검사에 성공하고 즉시 순회를 중단한다. 반면 부적격 결론은 목록의 모든 집합에 대한 실패를 확인해야만 내릴 수 있으므로, T를 Tolerate하지 못하는 Pod는 `us-east-1c` 하나를 제외하기 위해서 동일한 검사를 50번 실패해야 한다.
+[Figure 8]은 T가 5번 쌓인 Domain을 두 종류의 Pod가 판정하는 과정을 나타내고 있다. `nodeTaintsPolicy: Honor` 판정에서 적격 결론은 Pod가 Tolerate하는 집합이 하나라도 존재함을 확인하면 되므로, T를 Tolerate하는 Pod는 첫번째 원소에서 검사에 성공하고 즉시 순회를 중단한다. 반면 부적격 결론은 목록의 모든 집합에 대한 실패를 확인해야만 내릴 수 있으므로, T를 Tolerate하지 못하는 Pod는 `us-east-1c` 하나를 제외하기 위해서 동일한 검사를 5번 실패해야 한다.
 
-한 번 실패한 집합의 나머지 복사본을 건너뛰는 것도 불가능하다. 목록의 두번째 원소는 첫번째 원소와 내용이 같을 뿐 서로 독립적인 Taint Slice라서, 같다는 사실을 알려주는 표식이 자료구조 어디에도 없다. 같은지 확인하려면 Taint를 원소 단위로 비교해야 하는데 이 비교의 작업량이 Toleration 검사 자체와 비슷해서, 건너뛰기를 구현해도 50번의 순회 비용은 그대로 남는다. 어느 쪽이든 50번을 피할 수 없기 때문에 main은 비교 없이 검사를 반복하는 쪽을 선택한 것이다.
+한 번 실패한 집합의 나머지 복사본을 건너뛰는 것도 불가능하다. 목록의 두번째 원소는 첫번째 원소와 내용이 같을 뿐 서로 독립적인 Taint Slice라서, 같다는 사실을 알려주는 표식이 자료구조 어디에도 없다. 같은지 확인하려면 Taint를 원소 단위로 비교해야 하는데 이 비교의 작업량이 Toleration 검사 자체와 비슷해서, 건너뛰기를 구현해도 5번의 순회 비용은 그대로 남는다. 어느 쪽이든 5번을 피할 수 없기 때문에 main은 비교 없이 검사를 반복하는 쪽을 선택한 것이다.
 
 검사 결과를 기억하는 Memoization도 없기 때문에 같은 순회가 Pod마다 처음부터 다시 실행되고, 판정 비용은 Pod 수, Domain 수, NodePool과 Instance Type의 조합 수에 비례하여 증가한다.
 
@@ -173,7 +173,7 @@ func (t TopologyDomainGroup) Insert(domain string, requirements scheduling.Requi
 
 {{< figure caption="[Figure 10] PR #2639의 Requirements Deep Copy 누적과 Memory Regression" src="images/pr2639-structure.png" width="900px" >}}
 
-첫번째 시도인 PR #2639는 Domain별로 Taint와 함께 NodePool의 Requirements도 저장하도록 수정하였다. [Code 4]와 같이 `Insert()` 함수가 호출될때마다 `Clone()` 함수를 통해서 Requirements 전체를 Deep Copy하여 누적하는 방식이다. [Figure 10]과 같이 `Insert()` 함수는 NodePool, Instance Type, Domain의 조합마다 호출되기 때문에, [Figure 1]의 시나리오에서 두 NodePool이 각각 Instance Type 50종을 이용하기만 해도 Requirements 복사본이 250개 생기며, Deep Copy 횟수는 조합 수에 비례하여 증가한다.
+첫번째 시도인 PR #2639는 Domain별로 Taint와 함께 NodePool의 Requirements도 저장하도록 수정하였다. [Code 4]와 같이 `Insert()` 함수가 호출될때마다 `Clone()` 함수를 통해서 Requirements 전체를 Deep Copy하여 누적하는 방식이다. [Figure 10]과 같이 `Insert()` 함수는 NodePool, Instance Type, Domain의 조합마다 호출되기 때문에, [Figure 1]의 시나리오에서는 Instance Type 5종만으로도 Requirements 복사본이 25개 생기며, Deep Copy 횟수는 조합 수에 비례하여 증가한다.
 
 v1.8.4에 포함되어 배포된 이후 Karpenter Controller의 Memory 사용량이 300MB에서 1.6GB까지 5배 이상 증가하는 Regression이 Issue #2779로 보고되었고, PR #2797을 통해서 Revert되었다.
 
@@ -206,7 +206,7 @@ func (t TopologyDomainGroup) Insert(domain string, nodePoolRequirements scheduli
 
 {{< figure caption="[Figure 11] PR #2671의 DomainSource 중복 제거와 CPU Regression" src="images/pr2671-structure.png" width="900px" >}}
 
-두번째 시도인 PR #2671은 Deep Copy를 제거하고 Domain별로 **DomainSource**를 저장하면서 Requirements는 참조로 공유하도록 개선하였다. 문제는 [Code 5]의 중복 제거 로직이다. `Insert()` 함수가 호출될때마다 `domainSourceKey()` 함수가 Requirements 전체를 문자열로 직렬화하고, 해당 Domain의 기존 DomainSource 전체와 비교한다. [Figure 11]과 같이 저장되는 DomainSource는 Domain당 NodePool 수만큼으로 줄었지만, 같은 시나리오에서 `us-east-1a` 하나에만 100번의 직렬화와 비교가 발생하며, NodePool 수가 늘어나면 이 비용이 함께 늘어난다.
+두번째 시도인 PR #2671은 Deep Copy를 제거하고 Domain별로 **DomainSource**를 저장하면서 Requirements는 참조로 공유하도록 개선하였다. 문제는 [Code 5]의 중복 제거 로직이다. `Insert()` 함수가 호출될때마다 `domainSourceKey()` 함수가 Requirements 전체를 문자열로 직렬화하고, 해당 Domain의 기존 DomainSource 전체와 비교한다. [Figure 11]과 같이 저장되는 DomainSource는 Domain당 NodePool 수만큼으로 줄었지만, 같은 시나리오에서 `us-east-1a` 하나에만 10번의 직렬화와 비교가 발생하며, NodePool과 Instance Type 수가 늘어나면 이 비용이 함께 늘어난다.
 
 v1.11.0에 포함되어 배포된 이후 NodePool 수에 비례하여 Karpenter Controller의 CPU 사용량이 2배에서 20배까지 증가하는 Regression이 Issue #2954로 보고되었고, PR #2957을 통해서 Revert되었다. 기존 Benchmark가 하나의 NodePool만 이용했기 때문에 두 번의 Regression 모두 머지 전에 발견되지 못했다.
 
@@ -246,7 +246,7 @@ func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, nodeFilter TopologyNodeF
 
 {{< figure caption="[Figure 12] PR #3181의 NodePool 단위 추적 구조" src="images/pr3181-structure.png" width="900px" >}}
 
-세번째 시도인 PR #3181은 저장 단위를 Domain에서 NodePool로 뒤집었다. [Code 6], [Figure 12]와 같이 NodePool마다 **topologyNodePool** 하나를 Scheduling Loop당 한번만 생성하고, 해당 NodePool이 생성할 수 있는 모든 Domain이 Pointer로 공유한다. 저장 비용이 Domain 수와 무관하게 NodePool 수에 비례하고, `Insert()` 함수의 중복 제거도 마지막으로 기록된 Producer의 Pointer 비교만으로 O(1)에 수행된다.
+세번째 시도인 PR #3181은 저장 단위를 Domain에서 NodePool로 뒤집었다. [Code 6], [Figure 12]와 같이 Instance Type 수와 무관하게 NodePool마다 **topologyNodePool** 하나를 Scheduling Loop당 한번만 생성하고, 해당 NodePool이 생성할 수 있는 모든 Domain이 Pointer로 공유한다. 저장 비용이 Domain 수와 무관하게 NodePool 수에 비례하고, `Insert()` 함수의 중복 제거도 마지막으로 기록된 Producer의 Pointer 비교만으로 O(1)에 수행된다.
 
 `ForEachDomain()` 함수는 Pod별 NodePool 적합성을 함수 내부의 지역 변수인 `eligible` Map에 Memoization한다. Map이 호출마다 새로 생성되고 호출 단위가 Pod이기 때문에 Pod 사이에 공유되는 상태가 없고, Pod당 Taint와 Requirements 평가 비용이 Domain 수가 아닌 NodePool 수에 비례한다. Requirements 호환성 검사시 Instance Type이 제공할 수 있는 Well-Known Label이 정의되지 않은 경우는 기존처럼 Domain을 포함하는 방향으로 동작하고, NodePool에 정의되지 않은 Custom Label을 Pod가 선택하는 경우는 kube-scheduler의 `nodeAffinityPolicy: Honor`와 동일하게 Domain을 제외한다.
 
