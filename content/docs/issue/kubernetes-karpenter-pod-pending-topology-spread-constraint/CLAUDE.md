@@ -10,7 +10,11 @@ PR #3181(작성자 본인 PR)을 분석하는 Issue 글.
   2. Background (2.1 TopologyDomainGroup과 Domain 수집, 2.2 ForEachDomain과 Domain Seeding,
   2.3 TopologyGroup과 skew 계산) / 3. 원인 / 4. 개선 방안 (4.1 #2639, 4.2 #2671, 4.3 #3181) / 5. 참조.
 - 발행시 영문본 `index.en.md` 추가 필요 (블로그 루트 CLAUDE.md 규칙).
-- PR #3181은 작성 시점 리뷰 진행 중 — 머지/릴리즈되면 5장 마지막 문장과 Timeline 그림([Figure 9]) 갱신 필요.
+- PR #3181은 작성 시점 리뷰 진행 중 — 머지/릴리즈되면 4.3 마지막 문장과 Timeline 그림([Figure 9]) 갱신 필요.
+- 2026-12-19 PR 갱신(head 97e5b77c): 리뷰 반영 스택(4163758a) + 리뷰어(AndrewSirenko) 커밋 2개 cherry-pick —
+  perf(lazy domains: ForEachDomain을 Pod당이 아니라 TopologyGroup Hash miss당 1회 실행),
+  fix(Hash에 nodeFilter Requirements 값 포함). 글 4.3의 "호출 단위가 Pod" 서술과 [Figure 13] 전제가
+  lazy domains 이후로는 "TopologyGroup당 1회"로 바뀌므로, 머지 확정 후 본문 갱신 필요.
 - 2026-12-19: 2장 보강 — Topology Domain 정의 문단, [Code 2] buildDomainGroups(), [Code 3] NewTopologyGroup(),
   [Figure 3] domain-collection, [Figure 4] domain-seeding, [Figure 5] topologygroup-skew, [Figure 7] taint-duplication
   추가, main 구조 한계 문단을 3개(affinity 미반영 / Insert 중복 누적 / ForEachDomain 재순회)로 분리.
