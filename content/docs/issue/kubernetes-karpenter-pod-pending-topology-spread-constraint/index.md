@@ -138,7 +138,9 @@ func NewTopologyGroup(topologyType TopologyType, topologyKey string, pod *corev1
 
 성능 측면의 비효율도 존재한다. main의 `Insert()` 함수는 전달받은 Taint 집합이 이미 등록된 집합과 동일한지 검사하지 않고 그대로 append하기 때문에, NodePool과 Instance Type의 조합마다 호출되면서 동일한 Taint 집합이 중복으로 누적된다. [Figure 7]과 같이 `3az` NodePool이 Taint 집합 T를 가진 채 Instance Type 50종을 이용한다고 가정하면, [Figure 3]에 Domain마다 하나로 그려진 `3az` NodePool의 Taint 집합이 실제로는 세 Domain 각각에 50번씩 쌓인다. 유일한 예외는 Taint가 없는 NodePool이 해당 Domain을 생성할 수 있는 경우로, 이때는 목록이 빈 Taint 집합 하나로 접히고 이후의 누적을 건너뛴다.
 
-이 중복은 필요해서 쌓이는 것이 아니라 호출 구조의 부산물이다. Domain이 NodePool과 Instance Type Requirements의 교집합에 의존하기 때문에 Instance Type 단위의 순회 자체는 정당하지만, Taint는 NodePool 수준의 속성이라서 같은 NodePool을 순회하는 동안의 50번의 호출은 전부 동일한 Taint 집합을 전달한다. Insert() 함수는 Domain과 Taint만 전달받아 호출 주체가 같은 NodePool인지 알 수 없고, 결국 정보량은 1개인 집합 옆에 49개의 복사본이 쌓인다.
+Insert() 함수가 같은 Taint 집합을 50번 전달받는 이유는 호출의 목적이 Taint 등록이 아니라 Domain 발견에 있기 때문이다. 생성 가능한 Zone은 Instance Type마다 다를 수 있으므로 buildDomainGroups() 함수는 Instance Type마다 Requirements 교집합을 다시 계산하는데, 50번의 교집합 결과가 모두 `us-east-1a`를 포함하면 `Insert("us-east-1a", T)` 호출도 50번 발생한다. Taint는 Instance Type과 무관한 NodePool 수준의 속성이라서 이 50번의 호출에는 매번 같은 Taint 집합 T가 실려 온다.
+
+Insert() 함수가 이 반복을 걸러내지 못하는 이유는 전달받는 정보가 Domain과 Taint뿐이라서 호출 주체가 같은 NodePool인지 알 수 없고, Slice인 Taint 집합의 동일 여부를 원소 단위로 비교하는 비용도 호출 횟수만큼 발생하기 때문이다. main은 이 비교를 포기하고 그대로 append하는 쪽을 선택했고, 결국 첫 호출만 새로운 정보를 더하며 나머지 49번은 같은 사실의 반복으로 쌓인다.
 
 `ForEachDomain()` 함수의 재순회 비용은 이 중복과 맞물린다. `nodeTaintsPolicy: Honor` 판정은 Domain의 Taint 집합 목록을 앞에서부터 순회하며 Pod가 Tolerate하는 집합을 하나 찾으면 즉시 중단하기 때문에, Tolerate하는 Domain에서는 검사가 일찍 끝난다. 반면 Tolerate하지 못하는 Domain에서는 뒤의 원소들이 방금 실패한 집합과 동일한 복사본이라는 표식이 자료구조에 없고, 동일 여부를 비교하는 비용도 Toleration 검사와 다르지 않기 때문에, 부적격 결론을 내리기 위해서 중복 횟수만큼 실패를 반복해야 한다.
 
