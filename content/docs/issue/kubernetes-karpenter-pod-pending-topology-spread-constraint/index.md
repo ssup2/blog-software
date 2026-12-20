@@ -39,12 +39,12 @@ type TopologyDomainGroup map[string][][]v1.Taint
 // ForEachDomain calls f on each domain tracked by the topology group. If the taintHonorPolicy is honor, only domains
 // available on nodes tolerated by the provided pod will be included.
 func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, taintHonorPolicy v1.NodeInclusionPolicy, f func(domain string)) {
-	for domain, taintGroups := range t { // domain: string, Zone 이름 ("us-east-1c") / taintGroups: [][]v1.Taint, Taint 집합 목록 ([[t-1,t-2], ...])
+	for domain, taintGroups := range t { // domain: string, zone name ("us-east-1c") / taintGroups: [][]v1.Taint, list of taint sets ([[t-1,t-2], ...])
 		if taintHonorPolicy == v1.NodeInclusionPolicyIgnore {
 			f(domain)
 			continue
 		}
-		for _, taints := range taintGroups { // taints: []v1.Taint, Taint 집합 하나 ([t-1, t-2])
+		for _, taints := range taintGroups { // taints: []v1.Taint, one taint set ([t-1, t-2])
 			if err := scheduling.Taints(taints).ToleratesPod(pod); err == nil {
 				f(domain)
 				break
@@ -66,20 +66,20 @@ Karpenter는 이를 위해서 Scheduling Loop마다 `buildDomainGroups()` 함수
 func buildDomainGroups(nodePools []*v1.NodePool, instanceTypes map[string][]*cloudprovider.InstanceType) map[string]TopologyDomainGroup {
 	...
 	domainGroups := map[string]TopologyDomainGroup{}
-	for npName, its := range instanceTypes { // npName: string, NodePool 이름 ("np-2az") / its: []*cloudprovider.InstanceType, 이용 가능한 Instance Type 목록 (it-1 ~ it-5)
+	for npName, its := range instanceTypes { // npName: string, NodePool name ("np-2az") / its: []*cloudprovider.InstanceType, instance types the NodePool can use (it-1 ~ it-5)
 		np := nodePoolIndex[npName]
-		for _, it := range its { // it: *cloudprovider.InstanceType, Instance Type 하나 (it-1)
+		for _, it := range its { // it: *cloudprovider.InstanceType, one instance type (it-1)
 			// We need to intersect the instance type requirements with the current nodePool requirements.  This
 			// ensures that something like zones from an instance type don't expand the universe of valid domains.
 			requirements := scheduling.NewNodeSelectorRequirementsWithMinValues(np.Spec.Template.Spec.Requirements...)
 			requirements.Add(scheduling.NewLabelRequirements(np.Spec.Template.Labels).Values()...)
 			requirements.Add(it.Requirements.Values()...)
 
-			for topologyKey, requirement := range requirements { // topologyKey: string, Label Key ("topology.kubernetes.io/zone") / requirement: *scheduling.Requirement, Key가 가질 수 있는 값 집합
+			for topologyKey, requirement := range requirements { // topologyKey: string, label key ("topology.kubernetes.io/zone") / requirement: *scheduling.Requirement, values the key can take
 				if _, ok := domainGroups[topologyKey]; !ok {
 					domainGroups[topologyKey] = NewTopologyDomainGroup()
 				}
-				for _, domain := range requirement.Values() { // domain: string, Domain 하나 ("us-east-1a")
+				for _, domain := range requirement.Values() { // domain: string, one domain ("us-east-1a")
 					domainGroups[topologyKey].Insert(domain, np.Spec.Template.Spec.Taints...)
 				}
 			}
@@ -208,7 +208,7 @@ func (t TopologyDomainGroup) Insert(domain string, nodePoolRequirements scheduli
 	}
 
 	key := domainSourceKey(nodePoolRequirements, taints)
-	for _, existing := range t.domains[domain] { // existing: DomainSource, 이미 등록된 NodePool의 Requirements와 Taints ({&r-2, taints})
+	for _, existing := range t.domains[domain] { // existing: DomainSource, an already recorded NodePool requirements and taints ({&r-2, taints})
 		if domainSourceKey(existing.NodePoolRequirements, existing.Taints) == key {
 			return
 		}
@@ -241,8 +241,8 @@ type TopologyDomainGroup map[string][]*topologyNodePool
 // NodePool's eligibility is computed at most once per call and memoized.
 func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, nodeFilter TopologyNodeFilter, f func(domain string)) {
 	eligible := map[*topologyNodePool]bool{}
-	for domain, producers := range t { // domain: string, Zone 이름 ("us-east-1c") / producers: []*topologyNodePool, Domain의 Producer 목록 ([*np-3az])
-		for _, np := range producers { // np: *topologyNodePool, Producer 하나 (*np-3az)
+	for domain, producers := range t { // domain: string, zone name ("us-east-1c") / producers: []*topologyNodePool, producers of the domain ([*np-3az])
+		for _, np := range producers { // np: *topologyNodePool, one producer (*np-3az)
 			ok, seen := eligible[np]
 			if !seen {
 				ok = np.eligible(pod, nodeFilter)
@@ -290,7 +290,7 @@ func matchesAnyRequirements(nodePoolRequirements scheduling.Requirements, podReq
 	if len(podRequirementSets) == 0 {
 		return true
 	}
-	for _, req := range podRequirementSets { // req: scheduling.Requirements, Pod의 NodeAffinity Term 하나로 구성된 Requirements
+	for _, req := range podRequirementSets { // req: scheduling.Requirements, requirements built from one pod nodeAffinity term
 		if err := nodePoolRequirements.Compatible(req, scheduling.AllowUndefinedWellKnownLabels); err == nil {
 			return true
 		}
