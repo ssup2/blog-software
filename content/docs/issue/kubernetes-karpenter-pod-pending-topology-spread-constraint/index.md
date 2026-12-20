@@ -272,7 +272,7 @@ func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, nodeFilter TopologyNodeF
 
 세번째 시도인 PR #3181은 저장 단위를 Domain에서 NodePool로 뒤집었다. [Code 6], [Figure 12]와 같이 Instance Type 수와 무관하게 NodePool마다 **topologyNodePool** 하나를 Scheduling Loop당 한번만 생성하고, 해당 NodePool이 생성할 수 있는 모든 Domain이 Pointer로 공유한다. `ForEachDomain()` 함수의 `producers` 변수처럼, 코드는 Domain의 목록에 담긴 topologyNodePool들을 해당 Domain을 생성할 수 있는 주체라는 의미에서 **Producer**라고 부른다. 저장 비용이 Domain 수와 무관하게 NodePool 수에 비례하고, `Insert()` 함수의 중복 제거도 마지막으로 기록된 Producer의 Pointer 비교만으로 O(1)에 수행된다.
 
-마지막 Producer와의 비교만으로 중복 제거가 충분한 이유는 `buildDomainGroups()` 함수가 NodePool 하나를 완전히 처리한 뒤 다음 NodePool로 넘어가서, 같은 NodePool의 `Insert()` 호출이 항상 연속되기 때문이다. 이후 리팩토링으로 NodePool 처리가 섞여서 이 전제가 깨지더라도 Producer 목록에 중복이 쌓일 뿐 Domain 선택 결과는 변하지 않는데, `ForEachDomain()` 함수가 Producer별로 Memoization하고 첫 적격 Producer에서 순회를 중단하기 때문이다. 다만 이 설계가 제거하려던 Memory와 순회 낭비가 되살아나므로, 실제 `buildDomainGroups()` 함수를 실행하여 어떤 Domain에도 중복 Producer가 기록되지 않음을 검증하는 내부 테스트로 전제를 지키고 있다.
+`Insert()` 함수의 호출부는 [Code 2]의 `buildDomainGroups()` 함수 그대로이며, 달라진 점은 Instance Type 순회에 들어가기 전에 NodePool당 topologyNodePool 하나를 만들어 두고 모든 호출이 Taint 대신 그 Pointer를 전달한다는 것이다. 마지막 Producer와의 비교만으로 중복 제거가 충분한 이유는 `buildDomainGroups()` 함수가 NodePool 하나를 완전히 처리한 뒤 다음 NodePool로 넘어가서, 같은 NodePool의 `Insert()` 호출이 항상 연속되기 때문이다. 이후 리팩토링으로 NodePool 처리가 섞여서 이 전제가 깨지더라도 Producer 목록에 중복이 쌓일 뿐 Domain 선택 결과는 변하지 않는데, `ForEachDomain()` 함수가 Producer별로 Memoization하고 첫 적격 Producer에서 순회를 중단하기 때문이다. 다만 이 설계가 제거하려던 Memory와 순회 낭비가 되살아나므로, 실제 `buildDomainGroups()` 함수를 실행하여 어떤 Domain에도 중복 Producer가 기록되지 않음을 검증하는 내부 테스트로 전제를 지키고 있다.
 
 {{< figure caption="[Figure 13] PR #3181 ForEachDomain() 함수의 Domain 순회별 변수 변화 추적" src="images/foreachdomain-trace.png" width="900px" >}}
 
