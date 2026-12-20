@@ -225,7 +225,7 @@ v1.11.0에 포함되어 배포된 이후 NodePool 수에 비례하여 Karpenter 
 
 ### 4.3. PR #3181의 NodePool 단위 추적
 
-```go {caption="[Code 6] PR #3181의 topologyNodePool과 ForEachDomain() 함수"}
+```go {caption="[Code 6] PR #3181의 topologyNodePool, Insert(), ForEachDomain() 함수"}
 // topologyNodePool holds the scheduling metadata for a single NodePool referenced by TopologyDomainGroups. One
 // instance is constructed per NodePool and shared by pointer across every domain it can produce.
 type topologyNodePool struct {
@@ -236,6 +236,17 @@ type topologyNodePool struct {
 // TopologyDomainGroup tracks the domains for a single topology, along with the NodePools which can produce each
 // domain.
 type TopologyDomainGroup map[string][]*topologyNodePool
+
+// Insert records that the given NodePool can produce the given domain. Inserts for a single NodePool are contiguous
+// (buildDomainGroups fully processes one NodePool before moving to the next), so comparing against the last recorded
+// producer is sufficient to deduplicate.
+func (t TopologyDomainGroup) Insert(domain string, nodePool *topologyNodePool) {
+	producers := t[domain]
+	if len(producers) != 0 && producers[len(producers)-1] == nodePool { // compare ONLY the last producer pointer, O(1)
+		return
+	}
+	t[domain] = append(producers, nodePool)
+}
 
 // ForEachDomain calls f on each domain tracked by the topology group which is eligible for the provided pod. Each
 // NodePool's eligibility is computed at most once per call and memoized.
