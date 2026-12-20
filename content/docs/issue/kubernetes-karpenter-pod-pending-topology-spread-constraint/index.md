@@ -60,7 +60,7 @@ Karpenter는 이를 위해서 Scheduling Loop마다 `buildDomainGroups()` 함수
 
 {{< figure caption="[Figure 3] NodePool별 Taint 집합이 TopologyDomainGroup으로 수집된 결과" src="images/domain-collection.png" width="900px" >}}
 
-[Figure 3]은 [Figure 1]의 시나리오가 TopologyDomainGroup으로 수집된 결과를 나타내고 있다. Insert() 함수는 NodePool, Instance Type, Zone의 조합마다 호출되어 `np-2az` NodePool이 10번, `np-3az` NodePool이 15번 호출하며, Pod가 이용할 수 없는 `np-3az` NodePool만 생성할 수 있는 `us-east-1c`도 Map의 Key로 등록된다. 두 NodePool 모두 Taint가 없기 때문에 각 Domain의 값에는 빈 Taint 집합 하나만 `[[]]` 형태로 저장된다.
+[Figure 3]은 [Figure 1]의 시나리오가 TopologyDomainGroup으로 수집된 결과를 나타내고 있다. `Insert()` 함수는 NodePool, Instance Type, Zone의 조합마다 호출되어 `np-2az` NodePool이 10번, `np-3az` NodePool이 15번 호출하며, Pod가 이용할 수 없는 `np-3az` NodePool만 생성할 수 있는 `us-east-1c`도 Map의 Key로 등록된다. 두 NodePool 모두 Taint가 없기 때문에 각 Domain의 값에는 빈 Taint 집합 하나만 `[[]]` 형태로 저장된다.
 
 ```go {caption="[Code 2] TopologyDomainGroup을 구성하는 buildDomainGroups() 함수"}
 func buildDomainGroups(nodePools []*v1.NodePool, instanceTypes map[string][]*cloudprovider.InstanceType) map[string]TopologyDomainGroup {
@@ -98,9 +98,9 @@ func buildDomainGroups(nodePools []*v1.NodePool, instanceTypes map[string][]*clo
 
 성능 측면의 비효율도 존재한다. main Branch의 `Insert()` 함수는 전달받은 Taint 집합이 이미 등록된 집합과 동일한지 검사하지 않고 그대로 append하기 때문에, NodePool과 Instance Type의 조합마다 호출되면서 동일한 Taint 집합이 중복으로 누적된다. [Figure 4]는 `np-3az` NodePool이 Scheduling을 금지하는 두 개의 Taint `t-1`, `t-2`를 가진다고 가정했을때의 누적 결과를 나타내고 있다. `np-3az` NodePool만 생성할 수 있는 `us-east-1c`에는 정보로서는 하나면 충분한 Taint 집합 `[t-1, t-2]`가 Instance Type 수만큼 5번 쌓인다. 반면 `us-east-1a`, `us-east-1b`는 Taint가 없는 `np-2az` NodePool도 생성할 수 있어서 목록이 빈 Taint 집합 하나로 접히고 이후의 누적을 건너뛰는데, 이 빈 집합 특수 처리가 main Branch에 구현된 유일한 중복 방어이다.
 
-Insert() 함수가 같은 Taint 집합을 5번 전달받는 이유는 호출의 목적이 Taint 등록이 아니라 Domain 발견에 있기 때문이다. 생성 가능한 Zone은 Instance Type마다 다를 수 있으므로 buildDomainGroups() 함수는 Instance Type마다 Requirements 교집합을 다시 계산하는데, 5번의 교집합 결과가 모두 `us-east-1c`를 포함하면 `Insert("us-east-1c", [t-1, t-2])` 호출도 5번 발생한다. Taint는 Instance Type과 무관한 NodePool 수준의 속성이라서 이 5번의 호출에는 매번 같은 Taint 집합이 실려 온다.
+`Insert()` 함수가 같은 Taint 집합을 5번 전달받는 이유는 호출의 목적이 Taint 등록이 아니라 Domain 발견에 있기 때문이다. 생성 가능한 Zone은 Instance Type마다 다를 수 있으므로 `buildDomainGroups()` 함수는 Instance Type마다 Requirements 교집합을 다시 계산하는데, 5번의 교집합 결과가 모두 `us-east-1c`를 포함하면 `Insert("us-east-1c", [t-1, t-2])` 호출도 5번 발생한다. Taint는 Instance Type과 무관한 NodePool 수준의 속성이라서 이 5번의 호출에는 매번 같은 Taint 집합이 실려 온다.
 
-Insert() 함수가 이 반복을 걸러내지 못하는 이유는 전달받는 정보가 Domain과 Taint뿐이라서 호출 주체가 같은 NodePool인지 알 수 없고, Slice인 Taint 집합의 동일 여부를 원소 단위로 비교하는 비용도 호출 횟수만큼 발생하기 때문이다. main Branch는 이 비교를 포기하고 그대로 append하는 쪽을 선택했고, 결국 첫 호출만 새로운 정보를 더하며 나머지 4번은 같은 사실의 반복으로 쌓인다.
+`Insert()` 함수가 이 반복을 걸러내지 못하는 이유는 전달받는 정보가 Domain과 Taint뿐이라서 호출 주체가 같은 NodePool인지 알 수 없고, Slice인 Taint 집합의 동일 여부를 원소 단위로 비교하는 비용도 호출 횟수만큼 발생하기 때문이다. main Branch는 이 비교를 포기하고 그대로 append하는 쪽을 선택했고, 결국 첫 호출만 새로운 정보를 더하며 나머지 4번은 같은 사실의 반복으로 쌓인다.
 
 ### 2.2. ForEachDomain() 함수와 Domain Seeding
 
@@ -132,9 +132,9 @@ func NewTopologyGroup(topologyType TopologyType, topologyKey string, pod *corev1
 }
 ```
 
-[Code 3]은 ForEachDomain() 함수의 유일한 호출부인 `NewTopologyGroup()` 함수를 나타내고 있으며, 지면 관계상 일부 인자와 필드는 `...`으로 축약하였다. NewTopologyGroup() 함수는 Pod의 Topology Spread Constraint마다 Domain별 Pod 수를 추적하는 **TopologyGroup**을 생성하는 함수이며, `f` 자리에는 전달받은 Domain을 `domains` Map에 count 0으로 등록하는 익명 함수를 전달한다. 즉 ForEachDomain() 함수의 판정을 통과한 Domain은 Pod가 하나도 배치되지 않은 count 0 상태로 TopologyGroup에 seed되고, 이후 Pod가 배치될때마다 count가 증가하며, skew는 이 Map 안의 maximum count와 minimum count의 차이로 계산된다.
+[Code 3]은 `ForEachDomain()` 함수의 유일한 호출부인 `NewTopologyGroup()` 함수를 나타내고 있으며, 지면 관계상 일부 인자와 필드는 `...`으로 축약하였다. `NewTopologyGroup()` 함수는 Pod의 Topology Spread Constraint마다 Domain별 Pod 수를 추적하는 **TopologyGroup**을 생성하는 함수이며, `f` 자리에는 전달받은 Domain을 `domains` Map에 count 0으로 등록하는 익명 함수를 전달한다. 즉 `ForEachDomain()` 함수의 판정을 통과한 Domain은 Pod가 하나도 배치되지 않은 count 0 상태로 TopologyGroup에 seed되고, 이후 Pod가 배치될때마다 count가 증가하며, skew는 이 Map 안의 maximum count와 minimum count의 차이로 계산된다.
 
-주목할 부분은 Constraint의 `nodeTaintsPolicy`, `nodeAffinityPolicy`가 모두 `nodeFilter`에 담기지만 ForEachDomain() 함수에는 `nodeFilter.TaintPolicy`만 전달된다는 점이다. `nodeAffinityPolicy`를 포함한 nodeFilter는 이미 존재하는 Node 위의 Pod를 집계할때 이용될 뿐, 어떤 Domain을 count 0으로 seed할지 결정하는 이 단계에는 반영되지 않는다.
+주목할 부분은 Constraint의 `nodeTaintsPolicy`, `nodeAffinityPolicy`가 모두 `nodeFilter`에 담기지만 `ForEachDomain()` 함수에는 `nodeFilter.TaintPolicy`만 전달된다는 점이다. `nodeAffinityPolicy`를 포함한 `nodeFilter`는 이미 존재하는 Node 위의 Pod를 집계할때 이용될 뿐, 어떤 Domain을 count 0으로 seed할지 결정하는 이 단계에는 반영되지 않는다.
 
 {{< figure caption="[Figure 5] ForEachDomain() 함수와 Callback을 통한 Domain Seeding 과정" src="images/domain-seeding.png" width="900px" >}}
 
@@ -259,13 +259,13 @@ func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, nodeFilter TopologyNodeF
 
 {{< figure caption="[Figure 12] PR #3181의 NodePool 단위 추적 구조" src="images/pr3181-structure.png" width="900px" >}}
 
-세번째 시도인 PR #3181은 저장 단위를 Domain에서 NodePool로 뒤집었다. [Code 6], [Figure 12]와 같이 Instance Type 수와 무관하게 NodePool마다 **topologyNodePool** 하나를 Scheduling Loop당 한번만 생성하고, 해당 NodePool이 생성할 수 있는 모든 Domain이 Pointer로 공유한다. ForEachDomain() 함수의 `producers` 변수처럼, 코드는 Domain의 목록에 담긴 topologyNodePool들을 해당 Domain을 생성할 수 있는 주체라는 의미에서 **Producer**라고 부른다. 저장 비용이 Domain 수와 무관하게 NodePool 수에 비례하고, `Insert()` 함수의 중복 제거도 마지막으로 기록된 Producer의 Pointer 비교만으로 O(1)에 수행된다.
+세번째 시도인 PR #3181은 저장 단위를 Domain에서 NodePool로 뒤집었다. [Code 6], [Figure 12]와 같이 Instance Type 수와 무관하게 NodePool마다 **topologyNodePool** 하나를 Scheduling Loop당 한번만 생성하고, 해당 NodePool이 생성할 수 있는 모든 Domain이 Pointer로 공유한다. `ForEachDomain()` 함수의 `producers` 변수처럼, 코드는 Domain의 목록에 담긴 topologyNodePool들을 해당 Domain을 생성할 수 있는 주체라는 의미에서 **Producer**라고 부른다. 저장 비용이 Domain 수와 무관하게 NodePool 수에 비례하고, `Insert()` 함수의 중복 제거도 마지막으로 기록된 Producer의 Pointer 비교만으로 O(1)에 수행된다.
 
-마지막 Producer와의 비교만으로 중복 제거가 충분한 이유는 buildDomainGroups() 함수가 NodePool 하나를 완전히 처리한 뒤 다음 NodePool로 넘어가서, 같은 NodePool의 Insert() 호출이 항상 연속되기 때문이다. 이후 리팩토링으로 NodePool 처리가 섞여서 이 전제가 깨지더라도 Producer 목록에 중복이 쌓일 뿐 Domain 선택 결과는 변하지 않는데, ForEachDomain() 함수가 Producer별로 Memoization하고 첫 적격 Producer에서 순회를 중단하기 때문이다. 다만 이 설계가 제거하려던 Memory와 순회 낭비가 되살아나므로, 실제 buildDomainGroups() 함수를 실행하여 어떤 Domain에도 중복 Producer가 기록되지 않음을 검증하는 내부 테스트로 전제를 지키고 있다.
+마지막 Producer와의 비교만으로 중복 제거가 충분한 이유는 `buildDomainGroups()` 함수가 NodePool 하나를 완전히 처리한 뒤 다음 NodePool로 넘어가서, 같은 NodePool의 `Insert()` 호출이 항상 연속되기 때문이다. 이후 리팩토링으로 NodePool 처리가 섞여서 이 전제가 깨지더라도 Producer 목록에 중복이 쌓일 뿐 Domain 선택 결과는 변하지 않는데, `ForEachDomain()` 함수가 Producer별로 Memoization하고 첫 적격 Producer에서 순회를 중단하기 때문이다. 다만 이 설계가 제거하려던 Memory와 순회 낭비가 되살아나므로, 실제 `buildDomainGroups()` 함수를 실행하여 어떤 Domain에도 중복 Producer가 기록되지 않음을 검증하는 내부 테스트로 전제를 지키고 있다.
 
 {{< figure caption="[Figure 13] PR #3181 ForEachDomain() 함수의 Domain 순회별 변수 변화 추적" src="images/foreachdomain-trace.png" width="900px" >}}
 
-[Figure 13]은 [Figure 1]의 Pod가 ForEachDomain() 함수를 실행할때 반복마다 변수들이 어떻게 변하는지 나타내고 있다. Map 순회 순서는 무작위이지만 설명을 위해서 `us-east-1a`, `us-east-1b`, `us-east-1c` 순서로 가정한다. `us-east-1a`에서는 첫 Producer인 `*np-2az`가 `eligible` Map에 없으므로 `seen`이 false가 되어 평가가 수행되고, 결과 true가 Map에 저장된 뒤 `f`가 호출되며, break 때문에 뒤의 `*np-3az`는 방문되지 않는다.
+[Figure 13]은 [Figure 1]의 Pod가 `ForEachDomain()` 함수를 실행할때 반복마다 변수들이 어떻게 변하는지 나타내고 있다. Map 순회 순서는 무작위이지만 설명을 위해서 `us-east-1a`, `us-east-1b`, `us-east-1c` 순서로 가정한다. `us-east-1a`에서는 첫 Producer인 `*np-2az`가 `eligible` Map에 없으므로 `seen`이 false가 되어 평가가 수행되고, 결과 true가 Map에 저장된 뒤 `f`가 호출되며, break 때문에 뒤의 `*np-3az`는 방문되지 않는다.
 
 `us-east-1b`에서는 같은 Pointer `*np-2az`가 이미 Map에 있으므로 `seen`이 true가 되어 평가 없이 조회만으로 `f`가 호출된다. `us-east-1c`에서는 `*np-3az`가 이 시점에 처음 평가되어 false가 Map에 저장되고, 적격 Producer가 하나도 없으므로 `f`가 호출되지 않아 Domain에서 제외된다.
 
@@ -299,15 +299,15 @@ func matchesAnyRequirements(nodePoolRequirements scheduling.Requirements, podReq
 }
 ```
 
-[Code 7]은 [Figure 13]의 평가 단계에서 호출되는 `eligible()` 함수를 나타내고 있다. eligible() 함수는 PR #3181에서 신설된 함수로, main Branch에는 [Code 1]의 ForEachDomain() 안에 inline된 `ToleratesPod()` 호출 한 줄이 판정의 전부였다. 검사는 두 관문으로 구성된다. 첫번째는 Taint 관문으로, `nodeTaintsPolicy`가 `Ignore`가 아니면 Pod가 NodePool의 Taint를 Tolerate하는지 확인하고 실패시 즉시 false를 반환한다. 두번째는 Affinity 관문으로, `nodeAffinityPolicy`가 `Honor`면 NodePool의 Requirements가 Pod의 `nodeSelector`, NodeAffinity와 호환되는지 확인한다. 두 관문을 모두 통과해야 true가 된다.
+[Code 7]은 [Figure 13]의 평가 단계에서 호출되는 `eligible()` 함수를 나타내고 있다. `eligible()` 함수는 PR #3181에서 신설된 함수로, main Branch에는 [Code 1]의 `ForEachDomain()` 안에 inline된 `ToleratesPod()` 호출 한 줄이 판정의 전부였다. 검사는 두 관문으로 구성된다. 첫번째는 Taint 관문으로, `nodeTaintsPolicy`가 `Ignore`가 아니면 Pod가 NodePool의 Taint를 Tolerate하는지 확인하고 실패시 즉시 false를 반환한다. 두번째는 Affinity 관문으로, `nodeAffinityPolicy`가 `Honor`면 NodePool의 Requirements가 Pod의 `nodeSelector`, NodeAffinity와 호환되는지 확인한다. 두 관문을 모두 통과해야 true가 된다.
 
 {{< figure caption="[Figure 14] Figure 1 시나리오에서 eligible() 함수의 관문 통과 과정" src="images/eligible-gates.png" width="900px" >}}
 
-[Figure 14]는 [Figure 1]의 Pod에 대해서 두 NodePool이 각각 관문을 통과하는 과정을 나타내고 있다. 두 NodePool 모두 Taint가 없어서 첫번째 관문은 통과하고, 두번째 관문에서 `*np-2az`는 Pod의 `nodeSelector`인 `pool: np-2az`와 Requirements가 호환되어 true가, `*np-3az`는 `pool: np-3az`가 충돌하여 false가 된다. 이 두 값이 바로 [Figure 13]의 eligible Map에 저장되는 값이다.
+[Figure 14]는 [Figure 1]의 Pod에 대해서 두 NodePool이 각각 관문을 통과하는 과정을 나타내고 있다. 두 NodePool 모두 Taint가 없어서 첫번째 관문은 통과하고, 두번째 관문에서 `*np-2az`는 Pod의 `nodeSelector`인 `pool: np-2az`와 Requirements가 호환되어 true가, `*np-3az`는 `pool: np-3az`가 충돌하여 false가 된다. 이 두 값이 바로 [Figure 13]의 `eligible` Map에 저장되는 값이다.
 
 `eligible` Map은 함수 내부의 지역 변수이며 Pod별 NodePool 적합성의 Memoization이다. 세 Domain을 순회해도 평가는 NodePool당 한번씩 총 2번만 수행되므로, Pod당 Taint와 Requirements 평가 비용이 Domain 수가 아닌 NodePool 수에 비례한다. Map이 호출마다 새로 생성되고 호출 단위가 Pod이기 때문에 Pod 사이에 공유되는 상태도 없다.
 
-main Branch의 ForEachDomain() 함수와 비교하면 차이가 분명하다. main Branch는 `taintHonorPolicy`만 전달받아 Toleration 검사만 수행하고, 순회 대상이 익명의 Taint Slice라서 판정 결과를 저장할 Key조차 없다. PR #3181은 nodeFilter 전체를 전달받아 Taint와 Requirements 호환성을 함께 검사하며, 순회 대상인 topologyNodePool Pointer가 곧 identity라서 Memoization이 가능해진다.
+main Branch의 `ForEachDomain()` 함수와 비교하면 차이가 분명하다. main Branch는 `taintHonorPolicy`만 전달받아 Toleration 검사만 수행하고, 순회 대상이 익명의 Taint Slice라서 판정 결과를 저장할 Key조차 없다. PR #3181은 `nodeFilter` 전체를 전달받아 Taint와 Requirements 호환성을 함께 검사하며, 순회 대상인 topologyNodePool Pointer가 곧 identity라서 Memoization이 가능해진다.
 
 main Branch 구조를 유지한 채 Memoization만 추가하는 선택지는 성립하지 않는다. Memoization에는 판정 결과를 저장할 Key가 필요한데 Slice인 Taint 집합은 Map의 Key가 될 수 없어서 직렬화 기반의 Key 생성이 필요해지고, 이는 PR #2671이 CPU Regression으로 실패한 경로와 같다. 또한 Taint 검사를 아무리 빠르게 만들어도 Requirements가 저장되지 않는 한 `nodeAffinityPolicy` 미반영이라는 원인은 그대로 남는다. 결국 NodePool당 객체 하나를 만들어 Pointer로 공유하는 topologyNodePool이 공짜 identity, Requirements를 복제 없이 담을 자리, O(1) 중복 제거를 동시에 제공하는 수렴점이다.
 
