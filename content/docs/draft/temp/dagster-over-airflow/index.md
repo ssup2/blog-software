@@ -80,9 +80,39 @@ Dagster의 Control Plane, Code Server, 그리고 실제 파이프라인 실행(R
 
 (그림 자리: 전체 아키텍처 — Control Plane Namespace / 팀별 Code Server Namespace / Run Job 파드 / Dagster DB / Kontrol)
 
-저희는 Dagster Control Plane과 각 팀의 Code Server를 서로 다른 Namespace에 배치했어요. 팀 단위 격리(리소스, 권한, 네트워크 정책)를 Namespace 경계에 맞추기 위해서인데요. 이런 구성은 Dagster 공식 문서에 잘 정리되어 있지 않아서, 저희가 구성한 방식을 공유해요. <!-- TODO: helm 차트 구성 방식, workspace.yaml/code location 등록 흐름, 팀 온보딩 절차 -->
+저희는 Dagster Control Plane과 각 팀의 Code Server를 서로 다른 Namespace에 배치했어요. 팀 단위 격리(리소스, 권한, 네트워크 정책)를 Namespace 경계에 맞추기 위해서인데요. 이런 구성은 Dagster 공식 문서에 잘 정리되어 있지 않아서, 저희가 구성한 방식을 공유해요. <!-- TODO: helm 차트 구성 방식, workspace.yaml/code location 등록 흐름 -->
 
 운영 관점에서 가장 중요하게 보는 컴포넌트는 Dagster DB예요. 스케줄 상태, Run 이력, 이벤트 로그가 모두 여기에 쌓이기 때문에 사실상 플랫폼의 단일 장애점인데요. 저희는 DB팀의 도움을 받아 운영하고 있어요. <!-- TODO: DB 구성(인스턴스/백업/모니터링) 공개 가능한 수준에서 -->
+
+### Run은 이렇게 실행돼요
+
+파이프라인 실행(Run)은 K8s Run Launcher를 통해 Run마다 쿠버네티스 Job으로 만들어져요. Run 안에서 Step을 어떻게 실행할지는 팀이 Executor로 선택할 수 있어요.
+
+- **K8s Job Launcher + Multiprocess Executor**: 하나의 Run 파드 안에서 Step들을 프로세스로 병렬 실행해요. 가볍고 빠르게 시작할 수 있어요.
+- **K8s Job Launcher + K8s Job Executor**: Step마다 별도의 쿠버네티스 Job을 만들어요. Step 단위로 리소스를 다르게 주거나 격리가 필요할 때 사용해요.
+- **CeleryK8sRunLauncher**: Celery 기반 실행 방식도 지원하고 있어요. <!-- TODO: Celery 방식을 어떤 경우에 쓰는지(큐 기반 우선순위/동시성 제어 등) 한 문장 -->
+
+### 팀 온보딩은 이렇게 진행돼요
+
+(그림 자리: Dagster Deployment > Code Locations 화면 스크린샷)
+
+1. 팀은 Workflow를 작성하고, Dockerfile로 Code Server를 컨테이너화해요. 이미지 빌드는 일반적으로 GitHub Actions로 진행해요.
+2. SRE팀이 Code Server를 Dagster와 ArgoCD에 등록해요. Code Server 이름은 프로젝트 이름을 권장하고, 기존 Code Server와 충돌하지 않아야 해요. 등록되는 리소스는 `<이름>-dagster` 형태의 규칙을 따라요.
+3. 등록 이후의 배포는 앞서 설명한 GitOps 흐름 그대로예요. 팀이 코드를 push하면 이미지가 빌드되고 ArgoCD가 배포해요.
+
+<!-- 사내 전용 정보 (공개 글에서 제외): 등록 요청은 #_infra_sre 채널에서 @sre-cluster 호출,
+기존 Code Server 목록: dagster.alpha.kr.krmt.io/deployment/locations (Alpha), dagster.kr.krmt.io/deployment/locations (Prod) -->
+
+### 책임 범위를 나눴어요
+
+플랫폼을 안정적이고 비용 효율적으로 운영하려면 SRE팀만 노력해서 되는 게 아니라, 사용하는 팀과 책임을 나눠야 해요(Shared Responsibility). 저희는 역할을 이렇게 구분하고 있어요.
+
+| 구분 | 책임 |
+| --- | --- |
+| 사용하는 팀 | Workflow 작성과 디버깅 / Workflow 리소스(CPU, Memory) Right Sizing / Asset Prefix 등 Meta 정보 설정(필수) / CI 유지보수(GitHub Actions 이미지 빌드) / CD 유지보수(SRE팀이 구축한 ArgoCD 파이프라인 기반) / Workflow 권한 설정(Kontrol IAM Policy) / Code Server 재시작 이슈 대응 |
+| SRE팀 | Control Plane 관리(WebServer, Daemon, 파드 관점의 Code Server와 Run 파드) / Data Plane 관리 <!-- TODO: Data Plane 항목 원문 확인(DB, 스토리지 등) --> / 플랫폼 공통 배포 파이프라인과 권한 체계 제공 |
+
+<!-- Medium은 표 지원이 약하므로 발행 시 표는 이미지 또는 리스트로 변환 -->
 
 ## 운영하며 만난 한계와 다루는 방법
 
