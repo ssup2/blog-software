@@ -7,6 +7,8 @@ draft: true
 
 안녕하세요. SRE팀 클러스터 파트에서 근무하고 있는 Ssup(썹)이에요. <!-- TODO: 소속/직함 문구 확정 --> 저희 파트는 AWS EKS 클러스터 운영과 함께, 여러 팀이 함께 사용하는 데이터 파이프라인 플랫폼도 제공하고 있어요. 이번 글에서는 이 플랫폼을 처음 만들 때 사실상 표준인 Airflow가 아니라 Dagster를 선택한 이유와, 운영하면서 배운 것들을 공유하려고 해요.
 
+당근에는 그동안 여러 팀이 함께 쓰는 공용 데이터 파이프라인 플랫폼이 없었어요. 그러다 보니 데이터 파이프라인 관련 요구사항이 종종 SRE팀으로 들어왔고, 그 무렵 Dagster를 운영해 달라는 제안도 받았어요. 다만 데이터 파이프라인 분야에서는 Airflow가 사실상 표준이다 보니, 저희는 Airflow를 우선순위에 두고 Dagster를 함께 검토했는데요. 검토 결과 Dagster가 기능뿐 아니라 운영 관점에서도 큰 이점이 있다고 판단해서 Dagster로 시작하게 됐어요.
+
 현재 이 플랫폼에는 광고, 로컬 비즈니스, 위치 인텔리전스, 쇼트폼, 피드 ML, 검색 등 여러 팀의 파이프라인이 9개의 Code Location으로 올라와 있고, Alpha와 Prod 환경에서 하루 약 2,000개의 Run이 실행되고 있어요. 저희 파트도 직접 사용자로서 파이프라인 하나를 올려 운영하고 있고요.
 
 <!-- 참고용 원본 목록 (공개 시 요약 유지):
@@ -26,7 +28,7 @@ event-store-dagster (SRE/Cluster), search-index-pipeline-dagster (Search Platfor
 
 ## 왜 Airflow가 아니었을까요?
 
-처음에는 당연히 Airflow를 먼저 검토했어요. 선택지는 두 가지였는데요. EKS 위에 직접 올리는 Airflow on EKS와, AWS의 매니지드 서비스인 MWAA였어요.
+앞서 말씀드린 것처럼 검토는 Airflow를 우선순위에 두고 시작했어요. 선택지는 두 가지였는데요. EKS 위에 직접 올리는 Airflow on EKS와, AWS의 매니지드 서비스인 MWAA였어요.
 
 <!-- Airflow 한계의 핵심: 멀티테넌트 관점 -->
 - Airflow는 Scheduler와 Worker가 DAG 코드를 직접 import하는 구조라서, 모든 팀의 코드와 Python 의존성이 하나의 런타임을 공유하게 돼요. 한 팀의 패키지 업그레이드가 다른 팀을 깨뜨릴 수 있는 구조예요. <!-- TODO: KubernetesPodOperator 등 우회책과 그 한계(결국 Operator 레벨 격리일 뿐, DAG 파싱은 공유) 한 문단 -->
