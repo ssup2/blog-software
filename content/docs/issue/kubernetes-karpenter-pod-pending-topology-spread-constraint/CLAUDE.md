@@ -7,10 +7,9 @@ PR #3181(작성자 본인 PR)을 분석하는 Issue 글.
 ## 문서 구성 및 상태
 
 - **2026-12-15 초안 작성 (draft: true, KR만)**, 2026-12-19 구조 개편. 섹션 구성 — 1. Issue(간략) /
-  2. Background (2.1 TopologyDomainGroup과 Domain 수집, 2.2 ForEachDomain과 Domain Seeding,
-  2.3 TopologyGroup과 skew 계산) / 3. 원인 / 4. 개선 방안 (4.1 #2639, 4.2 #2671, 4.3 #3181) / 5. 참조.
+  2. Background (도입 파이프라인 그림, 2.1 buildDomainGroups, 2.2 TopologyDomainGroup/Insert,  2.3 ForEachDomain/Seeding, 2.4 TopologyGroup/skew) / 3. 원인 / 4. 개선 방안 (4.1 #2639, 4.2 #2671, 4.3 #3181) / 5. 참조.
 - 발행시 영문본 `index.en.md` 추가 필요 (블로그 루트 CLAUDE.md 규칙).
-- PR #3181은 작성 시점 리뷰 진행 중 — 머지/릴리즈되면 4.3 마지막 문장과 Timeline 그림([Figure 9]) 갱신 필요.
+- PR #3181은 작성 시점 리뷰 진행 중 — 머지/릴리즈되면 4.3 마지막 문장과 Timeline 그림([Figure 10]) 갱신 필요.
 - 2026-12-19 PR 갱신(head 97e5b77c): 리뷰 반영 스택(4163758a) + 리뷰어(AndrewSirenko) 커밋 2개 cherry-pick —
   perf(lazy domains: ForEachDomain을 Pod당이 아니라 TopologyGroup Hash miss당 1회 실행),
   fix(Hash에 nodeFilter Requirements 값 포함). 글 4.3의 "호출 단위가 Pod" 서술과 [Figure 13] 전제가
@@ -34,6 +33,9 @@ PR #3181(작성자 본인 PR)을 분석하는 Issue 글.
   이동, 실패한 시도와 해결 방안을 "4. 개선 방안" 하위 4.1~4.3으로 통합. 그림 내용 변경 없이 번호만 재배열
   (taint-duplication→4, domain-seeding→5, rescan→6, skew→7, main-structure→8).
 - 2026-12-19(6차): 본문/그림의 "main"을 "main Branch"(그림은 main branch)로 통일. 5장에 [Figure 13]
+- 2026-12-19(8차): Background를 실행 순서로 재배열 — 도입에 [Figure 3] topology-pipeline 추가, 2.1 buildDomainGroups
+  / 2.2 TopologyDomainGroup·Insert / 2.3 ForEachDomain·Seeding([Code 3]으로 분리) / 2.4 TopologyGroup·skew.
+  Code 1~9, Figure 1~16으로 전면 재번호.
   foreachdomain-trace(ForEachDomain 실행 추적 표 — 반복별 domain/np/seen/평가/eligible Map/f 호출,
   순회 순서는 1a→1b→1c 가정) 추가. [Code 7] eligible()/matchesAnyRequirements()와 [Figure 14]
   eligible-gates(Taint/Affinity 2관문 통과 과정) 추가, object-after→[Figure 15]. PR 그림 3장 파란 박스를
@@ -51,20 +53,21 @@ PR #3181(작성자 본인 PR)을 분석하는 Issue 글.
 
 - [Shell 1] 로그, EKS 실측 결과(2/4 → 4/4), Benchmark 수치([Text 1]): PR #3181 본문에서 발췌 (본인이 실측한 값, 창작 아님).
   재현 Terraform: https://github.com/ssup2-playground/karpenter-topology-spread-issue_project
-- [Code 1] main 구조: upstream main의 `pkg/controllers/provisioning/scheduling/topologydomaingroup.go`
-- [Code 2] 수집부: upstream main의 `pkg/controllers/provisioning/scheduling/topology.go` buildDomainGroups()에서 발췌 (일부 `...` 축약)
-- [Code 3] 호출부: upstream main의 `pkg/controllers/provisioning/scheduling/topologygroup.go` NewTopologyGroup()에서 발췌 (일부 `...` 축약)
-- [Code 4] PR #2639 diff, [Code 5] PR #2671 diff에서 발췌 (일부 `...` 축약)
-- [Code 6], [Code 8] PR #3181의 `topologydomaingroup.go`, [Code 7] 동 PR의 `topology.go` buildDomainGroups()에서 발췌 (주석·중복 부분 축약, head는 리뷰 반영으로 갱신됨)
+- [Code 1] 수집부 buildDomainGroups(), [Code 2] TopologyDomainGroup 타입, [Code 3] ForEachDomain():
+  upstream main의 `topology.go`, `topologydomaingroup.go`에서 발췌 (일부 `...` 축약)
+- [Code 4] 호출부: upstream main의 `topologygroup.go` NewTopologyGroup()에서 발췌 (일부 `...` 축약)
+- [Code 5] PR #2639 diff, [Code 6] PR #2671 diff에서 발췌 (일부 `...` 축약)
+- [Code 7], [Code 9] PR #3181의 `topologydomaingroup.go`, [Code 8] 동 PR의 `topology.go` buildDomainGroups()에서
+  발췌 (주석·중복 부분 축약, head는 리뷰 반영으로 갱신됨)
 - 로컬 클론: `~/workspace/git/karpenter` (브랜치 fix/topology-domain-nodepool-filtering)
 
 ## 그림
 
-- `images/generate_figures.py`로 15장 모두 생성 (matplotlib, 블로그 PPT 그림 스타일 모사 — 흰 배경,
+- `images/generate_figures.py`로 16장 모두 생성 (matplotlib, 블로그 PPT 그림 스타일 모사 — 흰 배경,
   단색 테두리 박스, RED/NAVY/OLIVE 팔레트). 수정시 스크립트 고치고 `python3 generate_figures.py` 재실행.
 - 기존 글들의 images.pptx 수작업 방식과 다름 — 사용자가 pptx로 재작도하면 스크립트는 제거해도 됨.
-- Figure 번호 (2026-12-19 구조 개편 이후): 1 issue-scenario / 2 object-before / 3 domain-collection /
-  4 taint-duplication / 5 domain-seeding / 6 foreachdomain-rescan / 7 topologygroup-skew / 8 main-structure /
-  9 timeline / 10 pr2639 / 11 pr2671 / 12 pr3181 / 13 foreachdomain-trace / 14 eligible-gates / 15 object-after.
+- Figure 번호: 1 issue-scenario / 2 object-before / 3 topology-pipeline / 4 domain-collection /
+  5 taint-duplication / 6 domain-seeding / 7 foreachdomain-rescan / 8 topologygroup-skew / 9 main-structure /
+  10 timeline / 11 pr2639 / 12 pr2671 / 13 pr3181 / 14 foreachdomain-trace / 15 eligible-gates / 16 object-after.
 - object-before/after는 Zone(Domain), Node, Pod 실제 Object 배치 관점의 그림 (2026-12-15 사용자 요청으로 추가).
-  #3181 머지시 [Figure 9] timeline과 함께 상태 문구 갱신 대상 아님 — 배치 상태 그림이라 수치 변경 없음.
+  #3181 머지시 [Figure 10] timeline과 함께 상태 문구 갱신 대상 아님 — 배치 상태 그림이라 수치 변경 없음.

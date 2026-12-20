@@ -116,6 +116,40 @@ def fig_issue_scenario():
 
 
 # ---------------------------------------------------------------- Figure 3
+# Topology pipeline overview: collection once per loop, then per-pod domain
+# filtering and seeding, then count/skew bookkeeping on the TopologyGroup.
+def fig_topology_pipeline():
+    fig, ax = new_fig(1200, 400)
+
+    box(ax, 40, 90, 250, 130, OLIVE, [
+        "once per scheduling loop",
+        "NodePool x InstanceType",
+    ], title="buildDomainGroups()", align="center")
+    box(ax, 340, 90, 250, 130, NAVY, [
+        "map[domain] -> taints",
+        "union of ALL NodePools",
+    ], title="TopologyDomainGroup", align="center")
+    box(ax, 640, 90, 270, 130, OLIVE, [
+        "from NewTopologyGroup()",
+        "per Pod constraint",
+        "filter + f: seed count 0",
+    ], title="ForEachDomain(pod, f)", align="center")
+    box(ax, 960, 90, 200, 130, NAVY, [
+        "map[domain] -> count",
+        "skew = max - min",
+    ], title="TopologyGroup", align="center", fs=FS - 1)
+
+    arrow(ax, 290, 155, 340, 155, GRAY)
+    arrow(ax, 590, 155, 640, 155, GRAY)
+    arrow(ax, 910, 155, 960, 155, GRAY)
+
+    ax.text(600, 310,
+            "sections 2.1 - 2.4 walk these stages in order",
+            color=GRAY, fontsize=FS + 1, ha="center")
+    save(fig, "topology-pipeline.png")
+
+
+# ---------------------------------------------------------------- Figure 4
 # Collection result: every NodePool inserts its taints under every domain it
 # can produce, so us-east-1c enters the map from the incompatible np-3az pool.
 def fig_domain_collection():
@@ -157,7 +191,7 @@ def fig_domain_collection():
     save(fig, "domain-collection.png")
 
 
-# ---------------------------------------------------------------- Figure 5
+# ---------------------------------------------------------------- Figure 6
 # Domain seeding flow: ForEachDomain filters by taints only, and the callback
 # f passed by NewTopologyGroup seeds every surviving domain with count 0.
 def fig_domain_seeding():
@@ -197,7 +231,7 @@ def fig_domain_seeding():
     save(fig, "domain-seeding.png")
 
 
-# ---------------------------------------------------------------- Figure 7
+# ---------------------------------------------------------------- Figure 8
 # TopologyGroup count updates after seeding: reachable domains gain pods,
 # the unreachable one stays at 0 and pins min, so maxSkew blocks placement.
 def fig_topologygroup_skew():
@@ -237,7 +271,7 @@ def fig_topologygroup_skew():
     save(fig, "topologygroup-skew.png")
 
 
-# ---------------------------------------------------------------- Figure 8
+# ---------------------------------------------------------------- Figure 9
 # Upstream main data structure: domains only track taint groups.
 def fig_main_structure():
     fig, ax = new_fig(1200, 520)
@@ -270,7 +304,7 @@ def fig_main_structure():
     save(fig, "main-structure.png")
 
 
-# ---------------------------------------------------------------- Figure 4
+# ---------------------------------------------------------------- Figure 5
 # Duplicate accumulation: Insert() has no duplicate check, so the same taint
 # set is appended once per NodePool x InstanceType call for the same domain.
 def fig_taint_duplication():
@@ -315,7 +349,7 @@ def fig_taint_duplication():
     save(fig, "taint-duplication.png")
 
 
-# ---------------------------------------------------------------- Figure 6
+# ---------------------------------------------------------------- Figure 7
 # ForEachDomain re-scan: eligibility needs one tolerated set (early break),
 # ineligibility needs ALL sets to fail - 5 identical failures per pod.
 def fig_foreachdomain_rescan():
@@ -356,7 +390,7 @@ def fig_foreachdomain_rescan():
     save(fig, "foreachdomain-rescan.png")
 
 
-# ---------------------------------------------------------------- Figure 9
+# ---------------------------------------------------------------- Figure 10
 # Timeline of the two reverted attempts and the current PR.
 def fig_timeline():
     fig, ax = new_fig(1200, 460)
@@ -391,7 +425,7 @@ def fig_timeline():
     save(fig, "timeline.png")
 
 
-# ---------------------------------------------------------------- Figure 10
+# ---------------------------------------------------------------- Figure 11
 # PR #2639: requirements deep-copied per Insert.
 def fig_pr2639():
     fig, ax = new_fig(1200, 640)
@@ -432,7 +466,7 @@ def fig_pr2639():
     save(fig, "pr2639-structure.png")
 
 
-# ---------------------------------------------------------------- Figure 11
+# ---------------------------------------------------------------- Figure 12
 # PR #2671: shared requirements, but dedup serializes on every Insert.
 def fig_pr2671():
     fig, ax = new_fig(1200, 640)
@@ -471,7 +505,7 @@ def fig_pr2671():
     save(fig, "pr2671-structure.png")
 
 
-# ---------------------------------------------------------------- Figure 12
+# ---------------------------------------------------------------- Figure 13
 # PR #3181: one topologyNodePool per NodePool shared by pointer + per-pod memo.
 def fig_pr3181():
     fig, ax = new_fig(1200, 650)
@@ -550,7 +584,7 @@ def fig_object_before():
     save(fig, "object-before.png")
 
 
-# ---------------------------------------------------------------- Figure 13
+# ---------------------------------------------------------------- Figure 14
 # PR #3181 ForEachDomain execution trace for the Figure 1 pod: per-iteration
 # values of domain / np / seen / evaluation / eligible map / f(domain).
 def fig_foreachdomain_trace():
@@ -597,7 +631,7 @@ def fig_foreachdomain_trace():
     save(fig, "foreachdomain-trace.png")
 
 
-# ---------------------------------------------------------------- Figure 14
+# ---------------------------------------------------------------- Figure 15
 # eligible() two-gate check for the Figure 1 pod: both pools pass the taint
 # gate (no taints), only *np-2az passes the affinity gate (pool: np-2az matches).
 def fig_eligible_gates():
@@ -645,7 +679,7 @@ def fig_eligible_gates():
     save(fig, "eligible-gates.png")
 
 
-# ---------------------------------------------------------------- Figure 15
+# ---------------------------------------------------------------- Figure 16
 # Object-level view with PR #3181: us-east-1c is excluded from the domains,
 # all 4 pods land 2:2 across the reachable zones (one pod per node).
 def fig_object_after():
@@ -684,6 +718,7 @@ if __name__ == "__main__":
     fig_issue_scenario()
     fig_object_before()
     fig_object_after()
+    fig_topology_pipeline()
     fig_domain_collection()
     fig_domain_seeding()
     fig_topologygroup_skew()
