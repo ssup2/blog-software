@@ -261,6 +261,8 @@ func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, nodeFilter TopologyNodeF
 
 세번째 시도인 PR #3181은 저장 단위를 Domain에서 NodePool로 뒤집었다. [Code 6], [Figure 12]와 같이 Instance Type 수와 무관하게 NodePool마다 **topologyNodePool** 하나를 Scheduling Loop당 한번만 생성하고, 해당 NodePool이 생성할 수 있는 모든 Domain이 Pointer로 공유한다. 저장 비용이 Domain 수와 무관하게 NodePool 수에 비례하고, `Insert()` 함수의 중복 제거도 마지막으로 기록된 Producer의 Pointer 비교만으로 O(1)에 수행된다.
 
+마지막 Producer와의 비교만으로 중복 제거가 충분한 이유는 buildDomainGroups() 함수가 NodePool 하나를 완전히 처리한 뒤 다음 NodePool로 넘어가서, 같은 NodePool의 Insert() 호출이 항상 연속되기 때문이다. 이후 리팩토링으로 NodePool 처리가 섞여서 이 전제가 깨지더라도 Producer 목록에 중복이 쌓일 뿐 Domain 선택 결과는 변하지 않는데, ForEachDomain() 함수가 Producer별로 Memoization하고 첫 적격 Producer에서 순회를 중단하기 때문이다. 다만 이 설계가 제거하려던 Memory와 순회 낭비가 되살아나므로, 실제 buildDomainGroups() 함수를 실행하여 어떤 Domain에도 중복 Producer가 기록되지 않음을 검증하는 내부 테스트로 전제를 지키고 있다.
+
 {{< figure caption="[Figure 13] PR #3181 ForEachDomain() 함수의 Domain 순회별 변수 변화 추적" src="images/foreachdomain-trace.png" width="900px" >}}
 
 [Figure 13]은 [Figure 1]의 Pod가 ForEachDomain() 함수를 실행할때 반복마다 변수들이 어떻게 변하는지 나타내고 있다. Map 순회 순서는 무작위이지만 설명을 위해서 `us-east-1a`, `us-east-1b`, `us-east-1c` 순서로 가정한다. `us-east-1a`에서는 첫 Producer인 `*np-2az`가 `eligible` Map에 없으므로 `seen`이 false가 되어 평가가 수행되고, 결과 true가 Map에 저장된 뒤 `f`가 호출되며, break 때문에 뒤의 `*np-3az`는 방문되지 않는다.
