@@ -7,7 +7,13 @@ draft: true
 
 안녕하세요. SRE팀 클러스터 파트에서 근무하고 있는 Ssup(썹)이에요. <!-- TODO: 소속/직함 문구 확정 --> 저희 파트는 AWS EKS 클러스터 운영과 함께, 여러 팀이 함께 사용하는 데이터 파이프라인 플랫폼도 제공하고 있어요. 이번 글에서는 이 플랫폼을 처음 만들 때 사실상 표준인 Airflow가 아니라 Dagster를 선택한 이유와, 운영하면서 배운 것들을 공유하려고 해요.
 
-<!-- TODO: 도입 두번째 문단 — 어떤 팀들이 어떤 파이프라인을 올리고 있는지 한두 문장으로 (팀 수, 파이프라인 규모 등 공개 가능한 수준에서) -->
+현재 이 플랫폼에는 광고, 로컬 비즈니스, 위치 인텔리전스, 쇼트폼, 피드 ML, 검색 등 여러 팀의 파이프라인이 9개의 Code Location으로 올라와 있고, Alpha와 Prod 환경에서 하루 약 2,000개의 Run이 실행되고 있어요. 저희 파트도 직접 사용자로서 파이프라인 하나를 올려 운영하고 있고요.
+
+<!-- 참고용 원본 목록 (공개 시 요약 유지):
+ads-data-dagster (Ads/데이터플랫폼), local-business-place-dagster (Local Business/Place),
+local-business-map-dagster (Local Business/S&D), location-pii-dagster, boundary-dagster (Service Core/Location Intelligence),
+shortform-dagster (CSO/Shortform), article-inference-pipeline-dagster (Feed/ML Data Platform),
+event-store-dagster (SRE/Cluster), search-index-pipeline-dagster (Search Platform) — 전부 Alpha, Prod -->
 
 ## 데이터 파이프라인 플랫폼에게 바랐던 것
 
@@ -70,7 +76,7 @@ Dagster의 Control Plane, Code Server, 그리고 실제 파이프라인 실행(R
 
 <!-- 성과 요약 + 가장 큰 이점 한 가지 강조 + 향후 계획. 기존 글들의 마무리 패턴 -->
 
-<!-- TODO: 성과 요약 — 현재 몇 개 팀, 어떤 워크로드가 올라가 있는지 -->
+플랫폼은 현재 9개 Code Location에서 하루 약 2,000개의 Run을 소화하고 있어요. Dagster의 Control Plane과 Code Server 분리 구조 덕분에 팀이 늘어나도 운영 부담이 팀 수만큼 늘어나지 않았고, EKS와 Kontrol 위에 올린 덕분에 플랫폼을 처음부터 끝까지 새로 만들지 않고도 여기까지 올 수 있었어요. <!-- TODO: 가장 크게 체감한 이점 한 가지로 다듬기 -->
 
 앞으로는 Kontrol을 통한 권한 관리를 넘어서 배포까지 연결하려고 해요. 지금은 권한 관리만 Kontrol에 연동되어 있는데, IRSA와 GCP ADC 기반의 자격 증명 연동과 함께 Kontrol에서 파이프라인 배포까지 이어지면, 파이프라인을 올리는 팀의 경험이 한층 더 단순해질 거예요.
 
