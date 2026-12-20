@@ -55,7 +55,7 @@ PR #3181(작성자 본인 PR)을 분석하는 Issue 글.
 - [Code 2] 수집부: upstream main의 `pkg/controllers/provisioning/scheduling/topology.go` buildDomainGroups()에서 발췌 (일부 `...` 축약)
 - [Code 3] 호출부: upstream main의 `pkg/controllers/provisioning/scheduling/topologygroup.go` NewTopologyGroup()에서 발췌 (일부 `...` 축약)
 - [Code 4] PR #2639 diff, [Code 5] PR #2671 diff에서 발췌 (일부 `...` 축약)
-- [Code 6], [Code 7] PR #3181 head(780cd430)의 `topologydomaingroup.go`에서 발췌 ([Code 7]은 주석 일부 축약)
+- [Code 6], [Code 8] PR #3181의 `topologydomaingroup.go`, [Code 7] 동 PR의 `topology.go` buildDomainGroups()에서 발췌 (주석·중복 부분 축약, head는 리뷰 반영으로 갱신됨)
 - 로컬 클론: `~/workspace/git/karpenter` (브랜치 fix/topology-domain-nodepool-filtering)
 
 ## 그림

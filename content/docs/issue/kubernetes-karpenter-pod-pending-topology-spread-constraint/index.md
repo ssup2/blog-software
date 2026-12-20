@@ -272,7 +272,37 @@ func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, nodeFilter TopologyNodeF
 
 세번째 시도인 PR #3181은 저장 단위를 Domain에서 NodePool로 뒤집었다. [Code 6], [Figure 12]와 같이 Instance Type 수와 무관하게 NodePool마다 **topologyNodePool** 하나를 Scheduling Loop당 한번만 생성하고, 해당 NodePool이 생성할 수 있는 모든 Domain이 Pointer로 공유한다. `ForEachDomain()` 함수의 `producers` 변수처럼, 코드는 Domain의 목록에 담긴 topologyNodePool들을 해당 Domain을 생성할 수 있는 주체라는 의미에서 **Producer**라고 부른다. 저장 비용이 Domain 수와 무관하게 NodePool 수에 비례하고, `Insert()` 함수의 중복 제거도 마지막으로 기록된 Producer의 Pointer 비교만으로 O(1)에 수행된다.
 
-`Insert()` 함수의 호출부는 [Code 2]의 `buildDomainGroups()` 함수 그대로이며, 달라진 점은 Instance Type 순회에 들어가기 전에 NodePool당 topologyNodePool 하나를 만들어 두고 모든 호출이 Taint 대신 그 Pointer를 전달한다는 것이다. 마지막 Producer와의 비교만으로 중복 제거가 충분한 이유는 `buildDomainGroups()` 함수가 NodePool 하나를 완전히 처리한 뒤 다음 NodePool로 넘어가서, 같은 NodePool의 `Insert()` 호출이 항상 연속되기 때문이다. 이후 리팩토링으로 NodePool 처리가 섞여서 이 전제가 깨지더라도 Producer 목록에 중복이 쌓일 뿐 Domain 선택 결과는 변하지 않는데, `ForEachDomain()` 함수가 Producer별로 Memoization하고 첫 적격 Producer에서 순회를 중단하기 때문이다. 다만 이 설계가 제거하려던 Memory와 순회 낭비가 되살아나므로, 실제 `buildDomainGroups()` 함수를 실행하여 어떤 Domain에도 중복 Producer가 기록되지 않음을 검증하는 내부 테스트로 전제를 지키고 있다.
+```go {caption="[Code 7] PR #3181의 buildDomainGroups() 함수 변경 부분"}
+func buildDomainGroups(nodePools []*v1.NodePool, instanceTypes map[string][]*cloudprovider.InstanceType) map[string]TopologyDomainGroup {
+	...
+	for npName, its := range instanceTypes { // npName: string, NodePool name ("np-2az") / its: []*cloudprovider.InstanceType, instance types the NodePool can use (it-1 ~ it-5)
+		np := nodePoolIndex[npName]
+		// Construct the scheduling metadata for the NodePool once, shared by pointer across every domain it can
+		// produce. The karpenter.sh/nodepool label is applied at NodeClaim creation rather than in the NodePool
+		// template, so it must be added here for pods that select on it to filter domains correctly.
+		nodePoolRequirements := scheduling.NewNodeSelectorRequirementsWithMinValues(np.Spec.Template.Spec.Requirements...)
+		nodePoolRequirements.Add(scheduling.NewLabelRequirements(np.Spec.Template.Labels).Values()...)
+		nodePoolRequirements.Add(scheduling.NewRequirement(v1.NodePoolLabelKey, corev1.NodeSelectorOpIn, np.Name))
+		source := &topologyNodePool{
+			requirements: nodePoolRequirements,
+			taints:       np.Spec.Template.Spec.Taints,
+		}
+		for _, it := range its { // it: *cloudprovider.InstanceType, one instance type (it-1)
+			...
+			for topologyKey, requirement := range requirements {
+				...
+				for _, domain := range requirement.Values() {
+					domainGroups[topologyKey].Insert(domain, source) // every Insert for this NodePool passes the SAME pointer
+				}
+			}
+		}
+		...
+	}
+	return domainGroups
+}
+```
+
+[Code 7]은 PR #3181의 `buildDomainGroups()` 함수를 나타내고 있으며, 지면 관계상 [Code 2]와 동일한 부분은 `...`으로 축약하였다. 호출 구조는 [Code 2] 그대로이고, 달라진 점은 Instance Type 순회에 들어가기 전에 NodePool당 topologyNodePool 하나를 `source`로 생성해 두고 모든 `Insert()` 호출이 Taint 대신 같은 Pointer를 전달한다는 것이다. 마지막 Producer와의 비교만으로 중복 제거가 충분한 이유도 여기에 있다. `buildDomainGroups()` 함수가 NodePool 하나를 완전히 처리한 뒤 다음 NodePool로 넘어가므로, 같은 `source`의 `Insert()` 호출이 항상 연속된다. 이후 리팩토링으로 NodePool 처리가 섞여서 이 전제가 깨지더라도 Producer 목록에 중복이 쌓일 뿐 Domain 선택 결과는 변하지 않는데, `ForEachDomain()` 함수가 Producer별로 Memoization하고 첫 적격 Producer에서 순회를 중단하기 때문이다. 다만 이 설계가 제거하려던 Memory와 순회 낭비가 되살아나므로, 실제 `buildDomainGroups()` 함수를 실행하여 어떤 Domain에도 중복 Producer가 기록되지 않음을 검증하는 내부 테스트로 전제를 지키고 있다.
 
 {{< figure caption="[Figure 13] PR #3181 ForEachDomain() 함수의 Domain 순회별 변수 변화 추적" src="images/foreachdomain-trace.png" width="900px" >}}
 
@@ -280,7 +310,7 @@ func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, nodeFilter TopologyNodeF
 
 `us-east-1b`에서는 같은 Pointer `*np-2az`가 이미 Map에 있으므로 `seen`이 true가 되어 평가 없이 조회만으로 `f`가 호출된다. `us-east-1c`에서는 `*np-3az`가 이 시점에 처음 평가되어 false가 Map에 저장되고, 적격 Producer가 하나도 없으므로 `f`가 호출되지 않아 Domain에서 제외된다.
 
-```go {caption="[Code 7] PR #3181의 eligible() 함수와 Requirements 호환성 검사"}
+```go {caption="[Code 8] PR #3181의 eligible() 함수와 Requirements 호환성 검사"}
 // eligible returns true if nodes produced by this NodePool may participate in the topology for the given pod under
 // the node filter's taint and affinity policies.
 func (np *topologyNodePool) eligible(pod *v1.Pod, nodeFilter TopologyNodeFilter) bool {
@@ -310,7 +340,7 @@ func matchesAnyRequirements(nodePoolRequirements scheduling.Requirements, podReq
 }
 ```
 
-[Code 7]은 [Figure 13]의 평가 단계에서 호출되는 `eligible()` 함수를 나타내고 있다. `eligible()` 함수는 PR #3181에서 신설된 함수로, main Branch에는 [Code 1]의 `ForEachDomain()` 안에 inline된 `ToleratesPod()` 호출 한 줄이 판정의 전부였다. 검사는 두 관문으로 구성된다. 첫번째는 Taint 관문으로, `nodeTaintsPolicy`가 `Ignore`가 아니면 Pod가 NodePool의 Taint를 Tolerate하는지 확인하고 실패시 즉시 false를 반환한다. 두번째는 Affinity 관문으로, `nodeAffinityPolicy`가 `Honor`면 NodePool의 Requirements가 Pod의 `nodeSelector`, NodeAffinity와 호환되는지 확인한다. 두 관문을 모두 통과해야 true가 된다.
+[Code 8]은 [Figure 13]의 평가 단계에서 호출되는 `eligible()` 함수를 나타내고 있다. `eligible()` 함수는 PR #3181에서 신설된 함수로, main Branch에는 [Code 1]의 `ForEachDomain()` 안에 inline된 `ToleratesPod()` 호출 한 줄이 판정의 전부였다. 검사는 두 관문으로 구성된다. 첫번째는 Taint 관문으로, `nodeTaintsPolicy`가 `Ignore`가 아니면 Pod가 NodePool의 Taint를 Tolerate하는지 확인하고 실패시 즉시 false를 반환한다. 두번째는 Affinity 관문으로, `nodeAffinityPolicy`가 `Honor`면 NodePool의 Requirements가 Pod의 `nodeSelector`, NodeAffinity와 호환되는지 확인한다. 두 관문을 모두 통과해야 true가 된다.
 
 {{< figure caption="[Figure 14] Figure 1 시나리오에서 eligible() 함수의 관문 통과 과정" src="images/eligible-gates.png" width="900px" >}}
 
@@ -322,7 +352,7 @@ main Branch의 `ForEachDomain()` 함수와 비교하면 차이가 분명하다. 
 
 main Branch 구조를 유지한 채 Memoization만 추가하는 선택지는 성립하지 않는다. Memoization에는 판정 결과를 저장할 Key가 필요한데 Slice인 Taint 집합은 Map의 Key가 될 수 없어서 직렬화 기반의 Key 생성이 필요해지고, 이는 PR #2671이 CPU Regression으로 실패한 경로와 같다. 또한 Taint 검사를 아무리 빠르게 만들어도 Requirements가 저장되지 않는 한 `nodeAffinityPolicy` 미반영이라는 원인은 그대로 남는다. 결국 NodePool당 객체 하나를 만들어 Pointer로 공유하는 topologyNodePool이 공짜 identity, Requirements를 복제 없이 담을 자리, O(1) 중복 제거를 동시에 제공하는 수렴점이다.
 
-Requirements 호환성 검사는 [Code 7]의 `matchesAnyRequirements()` 함수가 담당하며, Pod의 NodeAffinity Term마다 구성된 Requirements 집합 중 하나라도 호환되면 통과시킨다. `AllowUndefinedWellKnownLabels` 옵션에 따라 Instance Type이 제공할 수 있는 Well-Known Label이 정의되지 않은 경우는 기존처럼 Domain을 포함하는 방향으로 동작하고, NodePool에 정의되지 않은 Custom Label을 Pod가 선택하는 경우는 kube-scheduler의 `nodeAffinityPolicy: Honor`와 동일하게 Domain을 제외한다.
+Requirements 호환성 검사는 [Code 8]의 `matchesAnyRequirements()` 함수가 담당하며, Pod의 NodeAffinity Term마다 구성된 Requirements 집합 중 하나라도 호환되면 통과시킨다. `AllowUndefinedWellKnownLabels` 옵션에 따라 Instance Type이 제공할 수 있는 Well-Known Label이 정의되지 않은 경우는 기존처럼 Domain을 포함하는 방향으로 동작하고, NodePool에 정의되지 않은 Custom Label을 Pod가 선택하는 경우는 kube-scheduler의 `nodeAffinityPolicy: Honor`와 동일하게 Domain을 제외한다.
 
 ```text {caption="[Text 1] main Branch 대비 Benchmark 결과 발췌, Apple M3 Pro, benchstat n=5"}
                             sec/op: main -> PR #3181
