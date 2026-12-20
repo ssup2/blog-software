@@ -6,8 +6,14 @@ ssup2의 개인 기술 블로그 (Hugo 기반). 글은 `content/docs/` 아래 Ma
 
 - 브랜치/PR/머지 절차 없이 main에 직접 커밋하고 `git push origin main` 한다. 개인 블로그라 리뷰 절차가 불필요하다.
 
+## Draft 글 위치
+
+- `draft: true` 글은 `content/docs/draft/<원래 섹션>/<글 폴더>`에 둔다 (예: `content/docs/draft/theory-analysis/foo/`). draft 섹션과 하위 섹션의 `_index.md`도 전부 `draft: true`라서 프로덕션 빌드(`hugo`)에서는 사이드바 메뉴를 포함해 아예 나타나지 않고, 로컬에서 `hugo server -D`로 실행할 때만 보인다.
+- 새 draft 글도 이 구조 아래에 작성한다.
+
 ## 발행 (Draft 해지)
 
+- 발행할 때는 글 폴더를 `content/docs/draft/<섹션>/`에서 원래 섹션 `content/docs/<섹션>/`으로 이동하고 Front Matter에서 `draft: true`를 제거한다.
 - 글의 Front Matter에서 `draft: true`를 제거해 발행할 때는 반드시 영문 번역본 `index.en.md`를 함께 추가/갱신한다. 한글 본문(`index.md`)만 발행된 상태로 commit하지 않는다.
 - 영문본은 한글본과 동일한 섹션 구성·Shell/Diff 출력·강조 규칙을 유지한다. 번역은 한국어 특유의 조사·어미만 영어 표현으로 바꾸고 코드/명령어/식별자는 그대로 둔다.
 
