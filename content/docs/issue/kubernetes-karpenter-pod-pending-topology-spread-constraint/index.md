@@ -302,7 +302,11 @@ func buildDomainGroups(nodePools []*v1.NodePool, instanceTypes map[string][]*clo
 }
 ```
 
-[Code 7]은 PR #3181의 `buildDomainGroups()` 함수를 나타내고 있으며, 지면 관계상 [Code 2]와 동일한 부분은 `...`으로 축약하였다. 호출 구조는 [Code 2] 그대로이고, 달라진 점은 Instance Type 순회에 들어가기 전에 NodePool당 topologyNodePool 하나를 `source`로 생성해 두고 모든 `Insert()` 호출이 Taint 대신 같은 Pointer를 전달한다는 것이다. 마지막 Producer와의 비교만으로 중복 제거가 충분한 이유도 여기에 있다. `buildDomainGroups()` 함수가 NodePool 하나를 완전히 처리한 뒤 다음 NodePool로 넘어가므로, 같은 `source`의 `Insert()` 호출이 항상 연속된다. 이후 리팩토링으로 NodePool 처리가 섞여서 이 전제가 깨지더라도 Producer 목록에 중복이 쌓일 뿐 Domain 선택 결과는 변하지 않는데, `ForEachDomain()` 함수가 Producer별로 Memoization하고 첫 적격 Producer에서 순회를 중단하기 때문이다. 다만 이 설계가 제거하려던 Memory와 순회 낭비가 되살아나므로, 실제 `buildDomainGroups()` 함수를 실행하여 어떤 Domain에도 중복 Producer가 기록되지 않음을 검증하는 내부 테스트로 전제를 지키고 있다.
+[Code 7]은 PR #3181의 `buildDomainGroups()` 함수를 나타내고 있으며, 지면 관계상 [Code 2]와 동일한 부분은 `...`으로 축약하였다. 호출 구조는 [Code 2] 그대로이고, 달라진 점은 Instance Type 순회에 들어가기 전에 NodePool당 topologyNodePool 하나를 `source`로 생성해 두고 모든 `Insert()` 호출이 Taint 대신 같은 Pointer를 전달한다는 것이다.
+
+마지막 Producer와의 비교만으로 중복 제거가 충분한 이유도 여기에 있다. `buildDomainGroups()` 함수가 NodePool 하나를 완전히 처리한 뒤 다음 NodePool로 넘어가므로, 같은 `source`의 `Insert()` 호출이 항상 연속된다.
+
+이후 리팩토링으로 NodePool 처리가 섞여서 이 전제가 깨지더라도 Producer 목록에 중복이 쌓일 뿐 Domain 선택 결과는 변하지 않는데, `ForEachDomain()` 함수가 Producer별로 Memoization하고 첫 적격 Producer에서 순회를 중단하기 때문이다. 다만 이 설계가 제거하려던 Memory와 순회 낭비가 되살아나므로, 실제 `buildDomainGroups()` 함수를 실행하여 어떤 Domain에도 중복 Producer가 기록되지 않음을 검증하는 내부 테스트로 전제를 지키고 있다.
 
 {{< figure caption="[Figure 13] PR #3181 ForEachDomain() 함수의 Domain 순회별 변수 변화 추적" src="images/foreachdomain-trace.png" width="900px" >}}
 
