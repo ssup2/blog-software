@@ -84,12 +84,17 @@ Dagster의 Control Plane, Code Server, 그리고 실제 파이프라인 실행(R
 
 운영 관점에서 가장 중요하게 보는 컴포넌트는 Dagster DB예요. 스케줄 상태, Run 이력, 이벤트 로그가 모두 여기에 쌓이기 때문에 사실상 플랫폼의 단일 장애점인데요. 저희는 DB팀의 도움을 받아 운영하고 있어요. <!-- TODO: DB 구성(인스턴스/백업/모니터링) 공개 가능한 수준에서 -->
 
-## 운영하며 배운 것들
+## 운영하며 만난 한계와 다루는 방법
 
-<!-- 교훈 섹션. 플랫폼 운영 경험담 -->
+<!-- 한계 → 대응 서사. Dagster가 멀티테넌트 플랫폼용으로 모든 걸 주지는 않지만, 관례 강제와 upstream 기여로 메울 수 있었다는 메시지 -->
 
-- **Asset Key Prefix는 처음부터 강제하세요**: Dagster의 Asset Key는 배포 전체에서 하나의 네임스페이스를 쓰기 때문에, 팀별 Prefix를 플랫폼 차원에서 강제하지 않으면 팀 간 충돌이 발생할 수 있어요. 그리고 Prefix를 나중에 바꾸면 Dagster는 기존 Asset의 이름이 바뀐 것이 아니라 새로운 Asset이 생긴 것으로 취급해요. Materialization 이력과 Partition 상태가 모두 초기화되기 때문에, Prefix 체계는 처음부터 바뀌지 않을 식별자로 설계해야 해요. <!-- TODO: 플랫폼에서 Prefix를 강제하는 방식(로딩 래퍼/검증) 코드 스니펫 -->
-- <!-- TODO: 추가 교훈 (예: Code Server 헬스체크/배포 전략, Run 동시성 제어, DB 용량 관리 등) -->
+Dagster가 멀티테넌트 플랫폼에 필요한 모든 것을 기본으로 제공하지는 않아요. 운영하면서 만난 한계와, 저희가 다루고 있는 방법을 공유해요.
+
+**Asset Key Prefix는 플랫폼이 강제해야 해요.** Dagster의 Asset Key는 배포 전체에서 하나의 네임스페이스를 쓰는데, Code Location별로 Prefix를 강제하는 기능은 없어요. 팀별 Prefix를 플랫폼 차원에서 강제하지 않으면 팀 간 Asset Key 충돌이 발생할 수 있어요. 그리고 Prefix를 나중에 바꾸면 Dagster는 기존 Asset의 이름이 바뀐 것이 아니라 새로운 Asset이 생긴 것으로 취급해요. Materialization 이력과 Partition 상태가 모두 초기화되기 때문에, Prefix 체계는 처음부터 바뀌지 않을 식별자로 설계해야 해요. <!-- TODO: 플랫폼에서 Prefix를 강제하는 방식(로딩 래퍼/검증) 코드 스니펫 -->
+
+**팀 단위 동시 Run 제한은 직접 기여해서 해결했어요.** 여러 팀이 한 플랫폼을 쓰면 한 팀의 Run이 몰릴 때 다른 팀에 영향이 가지 않도록 팀(Code Location) 단위의 동시 실행 제한이 필요한데요. Dagster의 Tag 기반 Run 동시성 제한을 쓰려면 모든 Run에 팀을 식별하는 Tag가 있어야 하는데, 당시에는 Code Location Tag가 자동으로 붙지 않아서 팀마다 Tag를 수동으로 달아야 했어요. 그래서 Run에 `dagster/code_location` 시스템 Tag가 자동으로 붙도록 [upstream에 직접 기여](https://github.com/dagster-io/dagster/pull/32715)했고 ([문서](https://github.com/dagster-io/dagster/pull/33158)도 함께요), 지금은 이 Tag에 동시성 제한을 걸어 팀 단위로 동시 Run 수를 제어하고 있어요. 오픈소스 위에 플랫폼을 만들면 이렇게 한계를 우회하는 대신 직접 고칠 수 있다는 것도 큰 장점이에요.
+
+<!-- TODO: 추가 한계/노하우 (예: Code Server 헬스체크/배포 전략, DB 용량 관리 등) -->
 
 ## 마치며
 
