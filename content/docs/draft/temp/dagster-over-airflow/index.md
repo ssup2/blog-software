@@ -56,6 +56,7 @@ Dagster의 Control Plane, Code Server, 그리고 실제 파이프라인 실행(R
 - **Kontrol 권한 관리**: 사내 IDP인 Kontrol의 권한 관리 기능을 Dagster에도 그대로 적용했어요. Kontrol의 권한 기능이 발전하면 Dagster 플랫폼도 함께 좋아져요. 비용 관리 기능도 마찬가지로 그대로 쓸 수 있어요. <!-- TODO: Kontrol 권한 모델과 Dagster(팀/Code Location 단위)가 어떻게 매핑되는지 구체화 -->
 - **Job 안정성 개선 재사용**: Job 워크로드를 위해 해왔던 안정성 개선 작업들이 Dagster의 Run 파드에도 그대로 적용돼요. <!-- 내부 링크: "Job 워크로드를 위한 EKS Node Group 오토스케일링 도입기", "쿠버네티스 파드에 Host Network 도입기" -->
 - **모니터링**: 모든 것이 파드라서 기존 Prometheus, Loki 기반 모니터링에 자연스럽게 편입됐어요. 별도의 모니터링 체계를 새로 만들 필요가 없었어요.
+- **GitOps 배포**: Code Server가 평범한 쿠버네티스 Deployment라서 배포도 ArgoCD로 해요. 파이프라인 코드는 이미지로, 배포 형상은 매니페스트로, 모두 Git에서 관리되기 때문에 변경 이력 추적과 롤백이 다른 서비스 배포와 똑같은 방식으로 이루어져요. Airflow처럼 DAG 파일을 별도 경로로 동기화하는 체계를 따로 만들 필요가 없었어요. <!-- TODO: 팀별 배포 흐름(코드 push → 이미지 빌드 → ArgoCD sync) 한 문장 구체화 -->
 
 ## 최종 아키텍처
 
