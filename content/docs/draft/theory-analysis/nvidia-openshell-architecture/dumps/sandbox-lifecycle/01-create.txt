@@ -1,0 +1,11 @@
+$ openshell sandbox create --name demo --detach -- sleep 3600
+
+Created sandbox: demo
+
+  [0.0s] Requesting compute...
+[3.0s] Sandbox allocated
+[13.5s] Pulling image ghcr.io/nvidia/openshell/sandbox:0.1.9
+[15.9s] Image pulled (4 MB)
+[16.2s] Pulling image nvcr.io/nvidia/base/ubuntu:24.04
+[19.4s] Image pulled (32 MB)
+[20.2s] Image pulled

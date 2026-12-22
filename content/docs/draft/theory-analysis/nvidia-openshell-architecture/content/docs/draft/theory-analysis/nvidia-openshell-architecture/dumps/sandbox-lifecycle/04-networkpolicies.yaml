@@ -1,0 +1,96 @@
+apiVersion: v1
+items:
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    creationTimestamp: "2026-12-22T02:17:51Z"
+    generation: 1
+    labels:
+      openshell.ai/component: sandbox-workload-fence
+      openshell.ai/managed-by: openshell
+    name: openshell-sandbox-workloads
+    namespace: addon-openshell
+    resourceVersion: "1304883783"
+    uid: 8391d299-ade1-4a00-9209-b25780c90e9b
+  spec:
+    ingress:
+    - from:
+      - podSelector:
+          matchLabels:
+            openshell.ai/boundary-role: supervisor
+      ports:
+      - port: 5500
+        protocol: TCP
+    podSelector:
+      matchLabels:
+        openshell.ai/boundary-role: workload
+    policyTypes:
+    - Ingress
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    creationTimestamp: "2026-12-22T02:17:51Z"
+    generation: 1
+    labels:
+      openshell.ai/component: sandbox-supervisor-egress
+      openshell.ai/managed-by: openshell
+    name: openshell-sandbox-supervisors
+    namespace: addon-openshell
+    resourceVersion: "1304883784"
+    uid: 758e0af4-7f0c-46da-9451-8d443b860d3f
+  spec:
+    egress:
+    - {}
+    podSelector:
+      matchLabels:
+        openshell.ai/boundary-role: supervisor
+    policyTypes:
+    - Egress
+kind: List
+metadata:
+  resourceVersion: ""
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  creationTimestamp: "2026-12-22T02:17:51Z"
+  generation: 1
+  labels:
+    openshell.ai/component: sandbox-control-egress
+    openshell.ai/managed-by: openshell
+    openshell.ai/sandbox-id: 6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b
+  name: os-control-6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b
+  namespace: addon-openshell
+  ownerReferences:
+  - apiVersion: agents.x-k8s.io/v1beta1
+    blockOwnerDeletion: false
+    kind: Sandbox
+    name: default--demo
+    uid: 234ffa68-9632-4c1c-84c6-e0d9c16c3a8d
+  resourceVersion: "1304883801"
+  uid: 33698f9d-e261-40e4-b1b9-c761f45ab96c
+spec:
+  egress:
+  - ports:
+    - port: 5500
+      protocol: TCP
+    to:
+    - podSelector:
+        matchLabels:
+          openshell.ai/boundary-pair: 6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b
+          openshell.ai/boundary-role: supervisor
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          openshell.ai/boundary-pair: 6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b
+          openshell.ai/boundary-role: workload
+    ports:
+    - port: 5500
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      openshell.ai/boundary-pair: 6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b
+  policyTypes:
+  - Ingress
+  - Egress

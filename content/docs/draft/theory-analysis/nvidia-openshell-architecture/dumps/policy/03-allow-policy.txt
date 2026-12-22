@@ -1,0 +1,7 @@
+$ openshell sandbox exec demo -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/example.com/443" && echo TCP_OK || echo TCP_BLOCKED'
+TCP_OK
+
+$ openshell sandbox exec demo -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/google.com/443" && echo TCP_OK || echo TCP_BLOCKED'
+bash: connect: Permission denied
+bash: line 1: /dev/tcp/google.com/443: Permission denied
+TCP_BLOCKED

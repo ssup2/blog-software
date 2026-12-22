@@ -1,0 +1,10 @@
+===== workload pod (containers/images/securityContext) =====
+init: openshell-sandbox-bootstrap image=ghcr.io/nvidia/openshell/sandbox:0.1.9
+init: workspace-init image=nvcr.io/nvidia/base/ubuntu:24.04
+container: agent image=nvcr.io/nvidia/base/ubuntu:24.04 ports=[{"containerPort":5500,"name":"sandbox-control","protocol":"TCP"}]
+  securityContext={"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"runAsGroup":10001,"runAsNonRoot":true,"runAsUser":10001}
+volumes: openshell-runtime openshell-runtime-state openshell-sandbox-bootstrap openshell-pod-identity openshell-run workspace
+
+===== supervisor pod =====
+container: supervisor image=ghcr.io/nvidia/openshell/supervisor:0.1.9
+  securityContext={"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsGroup":10001,"runAsNonRoot":true,"runAsUser":10001}

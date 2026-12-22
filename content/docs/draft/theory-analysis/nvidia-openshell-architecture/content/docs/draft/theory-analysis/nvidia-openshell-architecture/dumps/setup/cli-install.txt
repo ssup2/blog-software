@@ -1,0 +1,2 @@
+$ openshell --version
+openshell 0.1.13

@@ -1,0 +1,10 @@
+$ openshell sandbox exec demo -- id
+uid=10001 gid=10001 groups=10001
+
+$ openshell sandbox exec demo -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/example.com/443" && echo TCP_OK || echo TCP_BLOCKED'
+bash: connect: Permission denied
+bash: line 1: /dev/tcp/example.com/443: Permission denied
+TCP_BLOCKED
+
+$ openshell sandbox exec demo -- getent hosts example.com
+198.18.0.2      example.com
