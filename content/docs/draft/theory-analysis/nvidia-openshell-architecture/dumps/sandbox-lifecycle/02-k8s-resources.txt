@@ -1,28 +1,26 @@
 $ openshell sandbox list
 NAME  CREATED              PHASE
-demo  2026-12-22 02:17:51  Ready
+demo  2026-12-22 05:15:05  Ready
 
-$ kubectl -n addon-openshell get sandboxes.agents.x-k8s.io,pods,svc,networkpolicy,pvc
-NAME                                    READY   REASON              AGE
-sandbox.agents.x-k8s.io/default--demo   True    DependenciesReady   144m
-
-NAME                                                     READY   STATUS    RESTARTS   AGE
-pod/default--demo                                        1/1     Running   0          9m46s
-pod/openshell-alpha-kr-dev-0                             1/1     Running   0          3h1m
-pod/os-supervisor-6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b   1/1     Running   0          9m47s
-
-NAME                                                         TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)             AGE
-service/openshell-alpha-kr-dev                               ClusterIP   172.20.186.141   <none>        8080/TCP,9090/TCP   3h1m
-service/openshell-alpha-kr-dev-peer                          ClusterIP   None             <none>        8080/TCP            3h1m
-service/os-boundary-6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b     ClusterIP   172.20.119.89    <none>        5500/TCP            144m
-service/os-supervisor-6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b   ClusterIP   172.20.196.167   <none>        5500/TCP            144m
+$ kubectl -n openshell get sandboxes.agents.x-k8s.io,pods,svc,networkpolicy,pvc -o wide
+NAME            READY   REASON              AGE
+default--demo   True    DependenciesReady   8m1s
+NAME  READY  STATUS  NODE
+default--demo  1/1  Running  openshell-worker2
+openshell-0  1/1  Running  openshell-worker2
+os-supervisor-bda5c7bd-cc1d-4065-8703-4c00cc3e81b2  1/1  Running  openshell-worker2
+NAME                                                         TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)             AGE
+service/openshell                                            ClusterIP   10.96.175.170   <none>        8080/TCP,9090/TCP   9m41s
+service/openshell-peer                                       ClusterIP   None            <none>        8080/TCP            9m41s
+service/os-boundary-bda5c7bd-cc1d-4065-8703-4c00cc3e81b2     ClusterIP   10.96.19.129    <none>        5500/TCP            8m1s
+service/os-supervisor-bda5c7bd-cc1d-4065-8703-4c00cc3e81b2   ClusterIP   10.96.146.136   <none>        5500/TCP            8m
 
 NAME                                                                              POD-SELECTOR                                                      AGE
-networkpolicy.networking.k8s.io/openshell-alpha-kr-dev-sandbox-ssh                openshell.ai/managed-by=openshell                                 3h1m
-networkpolicy.networking.k8s.io/openshell-sandbox-supervisors                     openshell.ai/boundary-role=supervisor                             144m
-networkpolicy.networking.k8s.io/openshell-sandbox-workloads                       openshell.ai/boundary-role=workload                               144m
-networkpolicy.networking.k8s.io/os-control-6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b   openshell.ai/boundary-pair=6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b   144m
+networkpolicy.networking.k8s.io/openshell-sandbox-ssh                             openshell.ai/managed-by=openshell                                 9m41s
+networkpolicy.networking.k8s.io/openshell-sandbox-supervisors                     openshell.ai/boundary-role=supervisor                             8m1s
+networkpolicy.networking.k8s.io/openshell-sandbox-workloads                       openshell.ai/boundary-role=workload                               8m1s
+networkpolicy.networking.k8s.io/os-control-bda5c7bd-cc1d-4065-8703-4c00cc3e81b2   openshell.ai/boundary-pair=bda5c7bd-cc1d-4065-8703-4c00cc3e81b2   8m
 
-NAME                                                            STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
-persistentvolumeclaim/openshell-data-openshell-alpha-kr-dev-0   Bound    pvc-7eccd326-6f01-4c05-bbd4-609ee1173ad8   1Gi        RWO            gp3            <unset>                 3h1m
-persistentvolumeclaim/workspace-default--demo                   Bound    pvc-28353d8f-5c18-4950-a152-43c02cb382aa   2Gi        RWO            gp3            <unset>                 144m
+NAME                                               STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/openshell-data-openshell-0   Bound    pvc-7dfbe33f-8c53-4864-ad81-eeae8bbfb9f5   1Gi        RWO            standard       <unset>                 9m41s
+persistentvolumeclaim/workspace-default--demo      Bound    pvc-e0da3c00-bce0-42a0-ba23-8cab3169da2a   2Gi        RWO            standard       <unset>                 8m

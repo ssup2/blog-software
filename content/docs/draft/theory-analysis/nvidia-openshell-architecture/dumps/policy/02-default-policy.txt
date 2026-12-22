@@ -9,10 +9,10 @@ SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt
 
 $ openshell policy get demo --full
 Version:      1
-Hash:         a45a8ff3564f00ae26cbd66f1131f37eedd8b54a66fbfec103d65a204c19c6e8
+Hash:         678d2a66ce251c5df5258071760d804bfb0c567c3c66c46808068d91fcbf5f99
 Status:       Effective
 Source:       sandbox
-Config rev:   16709790733110020355
+Config rev:   3931408316046880017
 ---
 version: 1
 filesystem_policy:
@@ -25,6 +25,7 @@ filesystem_policy:
     - /dev/urandom
     - /etc
     - /var/log
+    - /sys/fs/cgroup
   read_write:
     - /tmp
     - /dev/null

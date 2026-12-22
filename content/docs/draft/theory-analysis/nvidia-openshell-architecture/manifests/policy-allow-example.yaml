@@ -9,6 +9,7 @@ filesystem_policy:
     - /dev/urandom
     - /etc
     - /var/log
+    - /sys/fs/cgroup
   read_write:
     - /tmp
     - /dev/null

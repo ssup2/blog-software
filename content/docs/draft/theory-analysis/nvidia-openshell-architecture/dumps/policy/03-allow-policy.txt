@@ -1,3 +1,6 @@
+$ openshell policy set --policy policy-allow-example.yaml demo
+✓ Policy version 2 submitted (hash: 5fc4a696f34f)
+
 $ openshell sandbox exec demo -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/example.com/443" && echo TCP_OK || echo TCP_BLOCKED'
 TCP_OK
 

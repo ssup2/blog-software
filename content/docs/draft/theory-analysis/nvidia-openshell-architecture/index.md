@@ -3,7 +3,7 @@ title: NVIDIA OpenShell Architecture
 draft: true
 ---
 
-**OpenShell**은 NVIDIA가 공개한 AI Agent용 Sandbox Runtime이다. Agent를 정책이 지배하는 Sandbox 안에서 실행하면서 파일 접근, System Call, 네트워크 연결을 Kernel 수준에서 통제하고, 정책이 허용하지 않는 모든 동작을 거부한다. Rust로 작성된 Apache 2.0 오픈소스이며, 본 글은 Gateway와 Supervisor 0.1.9, CLI 0.1.13 Version을 기준으로 Kubernetes Runtime 위에서의 Architecture를 분석한다.
+**OpenShell**은 NVIDIA가 공개한 AI Agent용 Sandbox Runtime이다. Agent를 정책이 지배하는 Sandbox 안에서 실행하면서 파일 접근, System Call, 네트워크 연결을 Kernel 수준에서 통제하고, 정책이 허용하지 않는 모든 동작을 거부한다. Rust로 작성된 Apache 2.0 오픈소스이며, 본 글은 0.1.13 Version을 기준으로 Kubernetes Runtime 위에서의 Architecture를 분석한다.
 
 <!-- 그림 자리: [Figure 1] OpenShell 전체 아키텍처 (CLI - Gateway - Supervisor - Sandbox Workload, 신뢰 경계 표시) -->
 
@@ -19,53 +19,73 @@ OpenShell의 구성 요소는 신뢰 경계를 기준으로 나뉜다.
 
 Kubernetes Runtime은 두 가지 사전 조건을 요구한다. Sandbox Pod 생성을 담당하는 kubernetes-sigs의 **Agent Sandbox** Controller와 CRD가 설치되어 있어야 하고, Sandbox Namespace에서 Ingress와 Egress NetworkPolicy를 모두 집행하는 CNI Plugin이 동작해야 한다. NetworkPolicy가 집행되지 않으면 Workload가 Supervisor를 우회하여 직접 네트워크에 도달할 수 있기 때문이다.
 
-```shell {caption="[Shell 1] EKS dev Cluster의 OpenShell 설치 상태"}
-$ kubectl -n addon-openshell get pods,svc,sts,pvc
-NAME                           READY   STATUS    RESTARTS   AGE
-pod/openshell-alpha-kr-dev-0   1/1     Running   0          48m
-
-NAME                                  TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)             AGE
-service/openshell-alpha-kr-dev        ClusterIP   172.20.186.141   <none>        8080/TCP,9090/TCP   48m
-service/openshell-alpha-kr-dev-peer   ClusterIP   None             <none>        8080/TCP            48m
-
-$ kubectl -n addon-agent-sandbox get pods
-NAME                                       READY   STATUS    RESTARTS   AGE
-agent-sandbox-controller-8569c5476-bwvxw   1/1     Running   0          3d8h
-
-$ kubectl get crd | grep agents.x-k8s.io
-sandboxes.agents.x-k8s.io                   2026-11-10T06:39:38Z
-sandboxtemplates.extensions.agents.x-k8s.io 2026-11-10T06:39:38Z
+```yaml {caption="[File 1] Kind Cluster 구성 (kind-cluster.yaml)"}
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: openshell
+networking:
+  disableDefaultCNI: true
+  podSubnet: 10.244.0.0/16
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
 ```
 
-[Shell 1]과 같이 EKS Cluster에 Helm Chart로 설치된 OpenShell Gateway가 StatefulSet으로 동작하고, Agent Sandbox Controller와 CRD가 함께 설치되어 있는 것을 확인할 수 있다. Gateway는 8080 Port로 gRPC API를, 9090 Port로 Metrics를 제공하며, Helm Chart가 설치 시점에 mTLS 인증서와 JWT Key를 자동 생성한다. Sandbox 상태 저장소로는 PVC 위의 sqlite를 이용한다.
+본 글의 Test 환경은 [File 1]과 같이 Worker Node 2대의 Kind Cluster로 구성한다. Kind의 기본 CNI Plugin인 kindnet은 NetworkPolicy를 집행하지 않으므로 `disableDefaultCNI`로 비활성화하고 Calico를 설치한다. Calico 적용시 IPPool CIDR(`CALICO_IPV4POOL_CIDR`)을 `podSubnet`과 동일하게 지정해야 하고, `podSubnet`은 Kind가 이용하는 Docker Network 대역과 겹치지 않아야 한다. Calico 설치 후 Agent Sandbox의 release manifest를 적용하고, OpenShell은 Helm Chart(`oci://quay.io/ai-openshell/charts/openshell`)로 설치한다.
 
-```toml {caption="[File 1] Gateway 설정 파일 발췌 (gateway.toml)"}
+```shell {caption="[Shell 1] Kind Cluster의 OpenShell 설치 상태"}
+$ kubectl get nodes
+NAME                     STATUS  ROLES          VERSION
+openshell-control-plane  Ready   control-plane  v1.37.0
+openshell-worker         Ready   <none>         v1.37.0
+openshell-worker2        Ready   <none>         v1.37.0
+
+$ kubectl -n openshell get pods,svc,sts,pvc
+NAME              READY   STATUS    RESTARTS   AGE
+pod/openshell-0   1/1     Running   0          55s
+
+NAME                     TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)             AGE
+service/openshell        ClusterIP   10.96.175.170   <none>        8080/TCP,9090/TCP   55s
+service/openshell-peer   ClusterIP   None            <none>        8080/TCP            55s
+
+$ kubectl -n agent-sandbox-system get pods
+NAME                                       READY   STATUS    RESTARTS   AGE
+agent-sandbox-controller-6bb56b86c-sjt9z   1/1     Running   0          82s
+
+$ kubectl get crd | grep agents.x-k8s.io
+sandboxes.agents.x-k8s.io   Namespaced   v1beta1(storage)   2026-12-22T05:12:58Z
+```
+
+[Shell 1]과 같이 Helm Chart로 설치된 OpenShell Gateway가 StatefulSet으로 동작하고, Agent Sandbox Controller와 CRD가 함께 설치되어 있는 것을 확인할 수 있다. Gateway는 8080 Port로 gRPC API를, 9090 Port로 Metrics를 제공하며, Helm Chart가 설치 시점에 mTLS 인증서와 JWT Key를 자동 생성한다. Sandbox 상태 저장소로는 PVC 위의 sqlite를 이용한다.
+
+```toml {caption="[File 2] Gateway 설정 파일 발췌 (gateway.toml)"}
 [openshell.gateway]
 compute_driver = "kubernetes"
 policy_validation_failure_mode = "fail_closed"
 
 [openshell.drivers.kubernetes]
-namespace = "addon-openshell"
+namespace = "openshell"
 default_image = "nvcr.io/nvidia/base/ubuntu:24.04"
-supervisor_image = "ghcr.io/nvidia/openshell/supervisor:0.1.9"
+supervisor_image = "quay.io/ai-openshell/supervisor:0.1.13"
 sandbox_runtime = { boundary_port = 5500 }
 workspace_mode = "shared"
 ```
 
-[File 1]은 Gateway 설정에서 핵심 항목만 발췌한 것이다. `compute_driver`로 Kubernetes Driver를 선택하고, Sandbox가 생성될 Namespace와 Workload의 기본 이미지, Supervisor 이미지, Supervisor가 Workload에 접속하는 `boundary_port`를 지정한다. `policy_validation_failure_mode`가 `fail_closed`라서 정책 검증에 실패하면 Sandbox 실행 자체가 거부된다.
+[File 2]는 Helm Chart가 렌더링한 Gateway 설정에서 핵심 항목만 발췌한 것이다. `compute_driver`로 Kubernetes Driver를 선택하고, Sandbox가 생성될 Namespace와 Workload의 기본 이미지, Supervisor 이미지, Supervisor가 Workload에 접속하는 `boundary_port`를 지정한다. `policy_validation_failure_mode`가 `fail_closed`라서 정책 검증에 실패하면 Sandbox 실행 자체가 거부된다.
 
 ```shell {caption="[Shell 2] CLI의 Gateway 등록과 연결 확인"}
-$ openshell gateway add https://127.0.0.1:18080 --local --name dev
-✓ Gateway 'dev' added and set as active
+$ openshell gateway add https://127.0.0.1:18081 --local --name kind
+✓ Gateway 'kind' added and set as active
 
 $ openshell status
 Server Status
 
-  Gateway: dev
-  Server: https://127.0.0.1:18080
+  Gateway: kind
+  Server: https://127.0.0.1:18081
   Status: Connected
   Authentication: Authenticated (mTLS transport)
-  Version: 0.1.9
+  Version: 0.1.13
 ```
 
 [Shell 2]와 같이 Gateway Service를 Port Forward한 뒤, Helm Chart가 생성한 Client TLS 번들(`openshell-client-tls` Secret)을 `~/.config/openshell/gateways/<name>/mtls/`에 복사하고 CLI에 Gateway를 등록하면 mTLS로 연결된다.
@@ -78,48 +98,48 @@ $ openshell sandbox create --name demo --detach -- sleep 3600
 Created sandbox: demo
 
   [0.0s] Requesting compute...
-[3.0s] Sandbox allocated
-[13.5s] Pulling image ghcr.io/nvidia/openshell/sandbox:0.1.9
-[16.2s] Pulling image nvcr.io/nvidia/base/ubuntu:24.04
-[20.2s] Image pulled
+[5.0s] Sandbox allocated
+[5.6s] Pulling image quay.io/ai-openshell/sandbox:0.1.13
+[22.8s] Pulling image nvcr.io/nvidia/base/ubuntu:24.04
+[30.3s] Image pulled
 ```
 
 [Shell 3]과 같이 `sandbox create` 명령으로 Sandbox를 생성하면 두 개의 이미지를 받는다. 하나는 Agent가 동작할 Workload 이미지이고, 다른 하나는 Workload 안에 주입되는 Sandbox Runtime 이미지다. 마지막 인자로 전달한 명령이 Sandbox의 Main Process가 되며, Main Process가 종료되면 Sandbox는 `Completed` 상태로 전이한다.
 
 ```shell {caption="[Shell 4] Sandbox 생성시 만들어지는 Kubernetes Resource"}
-$ kubectl -n addon-openshell get sandboxes.agents.x-k8s.io,pods,svc,networkpolicy,pvc
-NAME                                    READY   REASON              AGE
-sandbox.agents.x-k8s.io/default--demo   True    DependenciesReady   12m
+$ kubectl -n openshell get sandboxes.agents.x-k8s.io,pods,svc,networkpolicy,pvc
+NAME            READY   REASON              AGE
+default--demo   True    DependenciesReady   8m1s
 
-NAME                                                     READY   STATUS    RESTARTS   AGE
-pod/default--demo                                        1/1     Running   0          12m
-pod/os-supervisor-6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b   1/1     Running   0          12m
+NAME                                                 READY  STATUS   NODE
+default--demo                                        1/1    Running  openshell-worker2
+os-supervisor-bda5c7bd-cc1d-4065-8703-4c00cc3e81b2   1/1    Running  openshell-worker2
 
-NAME                                                         TYPE        CLUSTER-IP       PORT(S)
-service/os-boundary-6d9ca085-...                             ClusterIP   172.20.119.89    5500/TCP
-service/os-supervisor-6d9ca085-...                           ClusterIP   172.20.196.167   5500/TCP
+NAME                                                         TYPE        CLUSTER-IP      PORT(S)
+service/os-boundary-bda5c7bd-...                             ClusterIP   10.96.19.129    5500/TCP
+service/os-supervisor-bda5c7bd-...                           ClusterIP   10.96.146.136   5500/TCP
 
 NAME                                                                              POD-SELECTOR
 networkpolicy.networking.k8s.io/openshell-sandbox-supervisors                     openshell.ai/boundary-role=supervisor
 networkpolicy.networking.k8s.io/openshell-sandbox-workloads                       openshell.ai/boundary-role=workload
-networkpolicy.networking.k8s.io/os-control-6d9ca085-...                           openshell.ai/boundary-pair=6d9ca085-...
+networkpolicy.networking.k8s.io/os-control-bda5c7bd-...                           openshell.ai/boundary-pair=bda5c7bd-...
 
 NAME                                                      CAPACITY   STORAGECLASS
-persistentvolumeclaim/workspace-default--demo             2Gi        gp3
+persistentvolumeclaim/workspace-default--demo             2Gi        standard
 ```
 
-[Shell 4]는 Sandbox 하나가 만들어낸 Kubernetes Resource를 나타내고 있다. 지면 관계상 일부 열은 생략하였다. Gateway의 Kubernetes Driver는 Agent Sandbox CRD의 Sandbox Resource를 생성하고, Agent Sandbox Controller가 그 Resource로부터 Workload Pod(`default--demo`)를 만든다. Supervisor는 Workload와 분리된 별도 Pod로 생성되며, Workload의 `boundary_port`(5500)를 가리키는 Service와 Workspace 보존용 PVC가 함께 만들어진다. Sandbox 이름 앞의 `default--`는 Workspace 이름이다.
+[Shell 4]는 Sandbox 하나가 만들어낸 Kubernetes Resource를 나타내고 있다. 지면 관계상 일부 열은 생략하였다. Gateway의 Kubernetes Driver는 Agent Sandbox CRD의 Sandbox Resource를 생성하고, Agent Sandbox Controller가 그 Resource로부터 Workload Pod(`default--demo`)를 만든다. Supervisor는 Workload와 분리된 별도 Pod로 생성되며, Workload의 `boundary_port`(5500)를 가리키는 Service와 Workspace 보존용 PVC가 함께 만들어진다. Sandbox 이름 앞의 `default--`는 Workspace 이름이다. Supervisor와 Workload 사이의 통신이 Service를 경유하므로 두 Pod는 서로 다른 Node에 배치될 수 있으며, 이번 실측에서는 둘 다 `openshell-worker2`에 배치되었다.
 
 ```shell {caption="[Shell 5] Workload Pod와 Supervisor Pod의 구성"}
 ===== workload pod =====
-init: openshell-sandbox-bootstrap image=ghcr.io/nvidia/openshell/sandbox:0.1.9
+init: openshell-sandbox-bootstrap image=quay.io/ai-openshell/sandbox:0.1.13
 init: workspace-init image=nvcr.io/nvidia/base/ubuntu:24.04
 container: agent image=nvcr.io/nvidia/base/ubuntu:24.04 ports=[{"containerPort":5500,"name":"sandbox-control"}]
   securityContext={"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"runAsGroup":10001,"runAsNonRoot":true,"runAsUser":10001}
 
 ===== supervisor pod =====
-container: supervisor image=ghcr.io/nvidia/openshell/supervisor:0.1.9
-  securityContext={"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsNonRoot":true}
+container: supervisor image=quay.io/ai-openshell/supervisor:0.1.13
+  securityContext={"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsGroup":10001,"runAsNonRoot":true,"runAsUser":10001}
 ```
 
 [Shell 5]와 같이 Workload Pod는 Init Container 두 개로 실행을 준비한다. `openshell-sandbox-bootstrap`이 Sandbox Runtime 바이너리를 Volume에 풀어 Workload 이미지 안에 주입하고, Agent Container는 Capability가 모두 제거된 비root 사용자(`10001`)로 실행된다. 사용자 이미지에 OpenShell 관련 내용을 포함할 필요가 없는 구조다.
@@ -151,11 +171,11 @@ SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt
 
 [Shell 7]과 같이 Sandbox에는 Supervisor의 CA를 가리키는 표준 환경 변수들이 주입되어 있다. Supervisor가 TLS 연결을 중간에서 종단(Transparent MITM)하여 HTTP Method나 경로 같은 요청 수준까지 정책을 집행하고, 정책이 허용하는 Endpoint의 요청에만 실제 자격증명을 끼워 넣기 위한 장치다. Agent는 Placeholder 자격증명만 보게 되고 실제 값은 Supervisor만 다룬다.
 
-```yaml {caption="[File 2] bash에 example.com만 허용하는 정책"}
+```yaml {caption="[File 3] bash에 example.com만 허용하는 정책"}
 version: 1
 filesystem_policy:
   include_workdir: true
-  read_only: [/bin, /usr, /lib, /proc, /dev/urandom, /etc, /var/log]
+  read_only: [/bin, /usr, /lib, /proc, /dev/urandom, /etc, /var/log, /sys/fs/cgroup]
   read_write: [/tmp, /dev/null]
 landlock:
   compatibility: best_effort
@@ -170,7 +190,7 @@ network_policies:
 
 ```shell {caption="[Shell 8] 정책 적용 이후의 허용과 차단"}
 $ openshell policy set --policy policy-allow-example.yaml demo
-✓ Policy version 2 submitted (hash: 6d5750ae4bb6)
+✓ Policy version 2 submitted (hash: 5fc4a696f34f)
 
 $ openshell sandbox exec demo -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/example.com/443" && echo TCP_OK || echo TCP_BLOCKED'
 TCP_OK
@@ -180,14 +200,17 @@ bash: connect: Permission denied
 TCP_BLOCKED
 ```
 
-[File 2]는 `/usr/bin/bash` Binary에 한해 `example.com:443`만 허용하는 정책이고, [Shell 8]은 적용 결과를 나타내고 있다. 허용 목록에 있는 example.com으로의 연결은 성공하지만 같은 Binary라도 google.com은 여전히 거부된다. 네트워크 규칙이 목적지뿐 아니라 요청을 보내는 Binary 단위로 매칭되므로, 같은 Sandbox 안에서도 프로그램마다 다른 네트워크 권한을 줄 수 있다. 한 가지 주의할 점은 정책 반영 시점이다. Supervisor가 Gateway 설정을 Polling으로 감지하기 때문에 `policy set` 직후 수십 초 동안은 이전 정책으로 판정될 수 있다.
+[File 3]은 `/usr/bin/bash` Binary에 한해 `example.com:443`만 허용하는 정책이고, [Shell 8]은 적용 결과를 나타내고 있다. 허용 목록에 있는 example.com으로의 연결은 성공하지만 같은 Binary라도 google.com은 여전히 거부된다. 네트워크 규칙이 목적지뿐 아니라 요청을 보내는 Binary 단위로 매칭되므로, 같은 Sandbox 안에서도 프로그램마다 다른 네트워크 권한을 줄 수 있다.
+
+정책을 라이브로 바꿀때는 두 가지 제약을 염두에 두어야 한다. Filesystem 정책은 Sandbox 시작 시점에 Landlock으로 고정되므로 동작 중인 Sandbox에서 `read_only` 경로를 제거하는 변경은 거부된다. 그리고 Supervisor가 Gateway 설정을 Polling으로 감지하기 때문에, `policy set` 직후 수십 초에서 수 분 동안은 이전 정책으로 판정될 수 있다.
 
 ```text {caption="[Text 1] Supervisor의 OCSF 형식 감사 로그 발췌"}
-OCSF CONFIG:LOADED [INFO] Acknowledged initial policy revision as loaded [version:2] [hash:6d5750ae...]
-OCSF NET:OPEN [INFO] ALLOWED /usr/bin/bash(0) -> example.com:443 [policy:allow_example engine:opa]
+OCSF NET:OPEN [MED] DENIED /usr/bin/bash(83) -> example.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+OCSF CONFIG:LOADED [INFO] Policy reloaded successfully [policy_hash:5fc4a696f34f...]
+OCSF NET:OPEN [INFO] ALLOWED /usr/bin/bash(98) -> example.com:443 [policy:allow_example engine:opa]
 OCSF NET:REFUSE [MED] DENIED google.com [reason:policy_dns_ineligible]
-OCSF CONFIG:OBSERVATION [INFO] Policy DNS staged unapproved name google.com synthetic=198.18.0.3 for TCP policy review
-OCSF NET:OPEN [MED] DENIED /usr/bin/bash(0) -> google.com:443 [reason:transparent_tcp_policy_denied]
+OCSF CONFIG:OBSERVATION [INFO] Policy DNS staged unapproved name google.com synthetic=198.18.0.4 for TCP policy review
+OCSF NET:OPEN [MED] DENIED /usr/bin/bash(105) -> google.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
 ```
 
 [Text 1]은 Supervisor Pod의 로그에서 발췌한 정책 판정 기록이다. 모든 허용과 거부가 OCSF 형식으로 남고, 요청 Binary, 목적지, 매칭된 정책 이름, 판정 엔진(`engine:opa`), 거부 사유 코드까지 포함된다. 네트워크 규칙의 실제 판정은 Supervisor 내부의 OPA 엔진이 수행하는 것을 확인할 수 있다.
@@ -203,3 +226,4 @@ OCSF NET:OPEN [MED] DENIED /usr/bin/bash(0) -> google.com:443 [reason:transparen
 * OpenShell Kubernetes Setup 문서 : [https://github.com/NVIDIA/OpenShell/blob/main/docs/kubernetes/setup.mdx](https://github.com/NVIDIA/OpenShell/blob/main/docs/kubernetes/setup.mdx)
 * How NVIDIA OpenShell Reference Architecture Secures and Governs AI Agent Workloads at Scale - NVIDIA Blog : [https://developer.nvidia.com/blog/how-nvidia-openshell-reference-architecture-secures-and-governs-ai-agent-workloads-at-scale/](https://developer.nvidia.com/blog/how-nvidia-openshell-reference-architecture-secures-and-governs-ai-agent-workloads-at-scale/)
 * Agent Sandbox - Kubernetes SIGs : [https://agent-sandbox.sigs.k8s.io](https://agent-sandbox.sigs.k8s.io)
+* Install Calico on a Kind cluster - Calico Docs : [https://docs.tigera.io/calico/latest/getting-started/kubernetes/kind](https://docs.tigera.io/calico/latest/getting-started/kubernetes/kind)

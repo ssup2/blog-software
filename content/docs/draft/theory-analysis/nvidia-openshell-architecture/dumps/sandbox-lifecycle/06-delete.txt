@@ -1,11 +1,11 @@
 $ openshell sandbox delete demo
 ✓ Deleted sandbox demo
 
-$ kubectl -n addon-openshell get sandboxes.agents.x-k8s.io,pods,networkpolicy
-NAME                           READY   STATUS    RESTARTS   AGE
-pod/openshell-alpha-kr-dev-0   1/1     Running   0          3h6m
+$ kubectl -n openshell get sandboxes.agents.x-k8s.io,pods,networkpolicy
+NAME              READY   STATUS    RESTARTS   AGE
+pod/openshell-0   1/1     Running   0          94m
 
-NAME                                                                 POD-SELECTOR                            AGE
-networkpolicy.networking.k8s.io/openshell-alpha-kr-dev-sandbox-ssh   openshell.ai/managed-by=openshell       3h6m
-networkpolicy.networking.k8s.io/openshell-sandbox-supervisors        openshell.ai/boundary-role=supervisor   149m
-networkpolicy.networking.k8s.io/openshell-sandbox-workloads          openshell.ai/boundary-role=workload     149m
+NAME                                                            POD-SELECTOR                            AGE
+networkpolicy.networking.k8s.io/openshell-sandbox-ssh           openshell.ai/managed-by=openshell       94m
+networkpolicy.networking.k8s.io/openshell-sandbox-supervisors   openshell.ai/boundary-role=supervisor   92m
+networkpolicy.networking.k8s.io/openshell-sandbox-workloads     openshell.ai/boundary-role=workload     92m

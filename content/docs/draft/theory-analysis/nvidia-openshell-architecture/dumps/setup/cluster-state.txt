@@ -1,26 +1,26 @@
-NAME                                                     READY   STATUS    RESTARTS   AGE
-pod/default--demo                                        1/1     Running   0          9m43s
-pod/openshell-alpha-kr-dev-0                             1/1     Running   0          3h1m
-pod/os-supervisor-6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b   1/1     Running   0          9m44s
+$ kubectl get nodes -o wide
+NAME  STATUS  ROLES  VERSION
+openshell-control-plane  Ready  control-plane  v1.37.0
+openshell-worker  Ready  <none>  v1.37.0
+openshell-worker2  Ready  <none>  v1.37.0
 
-NAME                                                         TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)             AGE
-service/openshell-alpha-kr-dev                               ClusterIP   172.20.186.141   <none>        8080/TCP,9090/TCP   3h1m
-service/openshell-alpha-kr-dev-peer                          ClusterIP   None             <none>        8080/TCP            3h1m
-service/os-boundary-6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b     ClusterIP   172.20.119.89    <none>        5500/TCP            144m
-service/os-supervisor-6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b   ClusterIP   172.20.196.167   <none>        5500/TCP            144m
+$ kubectl -n openshell get pods,svc,sts,pvc
+NAME              READY   STATUS    RESTARTS   AGE
+pod/openshell-0   1/1     Running   0          55s
 
-NAME                                      READY   AGE
-statefulset.apps/openshell-alpha-kr-dev   1/1     3h1m
+NAME                     TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)             AGE
+service/openshell        ClusterIP   10.96.175.170   <none>        8080/TCP,9090/TCP   55s
+service/openshell-peer   ClusterIP   None            <none>        8080/TCP            55s
 
-NAME                                                            STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
-persistentvolumeclaim/openshell-data-openshell-alpha-kr-dev-0   Bound    pvc-7eccd326-6f01-4c05-bbd4-609ee1173ad8   1Gi        RWO            gp3            <unset>                 3h1m
-persistentvolumeclaim/workspace-default--demo                   Bound    pvc-28353d8f-5c18-4950-a152-43c02cb382aa   2Gi        RWO            gp3            <unset>                 144m
+NAME                         READY   AGE
+statefulset.apps/openshell   1/1     55s
 
+NAME                                               STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/openshell-data-openshell-0   Bound    pvc-7dfbe33f-8c53-4864-ad81-eeae8bbfb9f5   1Gi        RWO            standard       <unset>                 55s
+
+$ kubectl -n agent-sandbox-system get pods
 NAME                                       READY   STATUS    RESTARTS   AGE
-agent-sandbox-controller-8569c5476-bwvxw   1/1     Running   0          3d11h
-sandbox-router-77d66585f4-f465c            1/1     Running   0          27d
+agent-sandbox-controller-6bb56b86c-sjt9z   1/1     Running   0          82s
 
-sandboxclaims.extensions.agents.x-k8s.io                2026-11-10T06:39:38Z
-sandboxes.agents.x-k8s.io                               2026-11-10T06:39:38Z
-sandboxtemplates.extensions.agents.x-k8s.io             2026-11-10T06:39:38Z
-sandboxwarmpools.extensions.agents.x-k8s.io             2026-11-10T06:39:38Z
+$ kubectl get crd | grep agents.x-k8s.io
+sandboxes.agents.x-k8s.io                               Namespaced   v1beta1(storage)    2026-12-22T05:12:58Z

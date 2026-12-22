@@ -1,0 +1,12 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: openshell
+networking:
+  disableDefaultCNI: true # NetworkPolicy 집행을 위해 kindnet 대신 Calico 사용
+  # Docker Network(kind)가 192.168.x.x 대역을 쓰는 환경과 겹치지 않도록 10.244.0.0/16 사용.
+  # Calico 적용시 CALICO_IPV4POOL_CIDR도 같은 값으로 지정해야 한다 (setup-kind.sh 참조).
+  podSubnet: 10.244.0.0/16
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker

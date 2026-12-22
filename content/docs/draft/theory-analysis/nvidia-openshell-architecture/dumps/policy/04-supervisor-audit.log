@@ -1,5 +1,8 @@
-2026-12-22T04:32:50.042Z OCSF CONFIG:LOADED [INFO] Acknowledged initial policy revision as loaded [version:2] [hash:6d5750ae4bb6be8c37c1c27df1b46fbbe64daa20e000d051ac92fcabe0132ebe]
-2026-12-22T04:33:10.244Z OCSF NET:OPEN [INFO] ALLOWED /usr/bin/bash(0) -> example.com:443 [policy:allow_example engine:opa]
-2026-12-22T04:33:10.364Z OCSF NET:REFUSE [MED] DENIED google.com [reason:policy_dns_ineligible]
-2026-12-22T04:33:10.364Z OCSF CONFIG:OBSERVATION [INFO] Policy DNS staged unapproved name google.com synthetic=198.18.0.3 for TCP policy review
-2026-12-22T04:33:10.366Z OCSF NET:OPEN [MED] DENIED /usr/bin/bash(0) -> google.com:443 [reason:transparent_tcp_policy_denied]
+2026-12-22T05:36:28.487Z OCSF NET:OPEN [MED] DENIED /usr/bin/bash(83) -> example.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+2026-12-22T05:36:28.547Z OCSF NET:REFUSE [MED] DENIED example.com [reason:policy_dns_ineligible]
+2026-12-22T05:36:28.547Z OCSF CONFIG:OBSERVATION [INFO] Policy DNS staged unapproved name example.com synthetic=198.18.0.2 for TCP policy review
+2026-12-22T05:39:08.958Z OCSF CONFIG:LOADED [INFO] Policy reloaded successfully [policy_hash:5fc4a696f34f0f82c02481e4d913c16c2b0f1b9731e8fa620785b802e50f22f2] [hash:5fc4a696f34f0f82c02481e4d913c16c2b0f1b9731e8fa620785b802e50f22f2]
+2026-12-22T05:39:50.412Z OCSF NET:OPEN [INFO] ALLOWED /usr/bin/bash(98) -> example.com:443 [policy:allow_example engine:opa]
+2026-12-22T05:39:50.461Z OCSF NET:REFUSE [MED] DENIED google.com [reason:policy_dns_ineligible]
+2026-12-22T05:39:50.461Z OCSF CONFIG:OBSERVATION [INFO] Policy DNS staged unapproved name google.com synthetic=198.18.0.4 for TCP policy review
+2026-12-22T05:39:50.463Z OCSF NET:OPEN [MED] DENIED /usr/bin/bash(105) -> google.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]

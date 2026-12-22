@@ -4,12 +4,13 @@ openshell 0.1.13
 $ openshell status
 Server Status
 
-  Gateway: dev
-  Server: https://127.0.0.1:18080
+  Gateway: kind
+  Server: https://127.0.0.1:18081
   Status: Connected
   Authentication: Authenticated (mTLS transport)
-  Version: 0.1.9
+  Version: 0.1.13
 
 $ openshell gateway list
   NAME  ENDPOINT                 TYPE   SOURCE  AUTH
-* dev   https://127.0.0.1:18080  local  user    mtls
+  dev   https://127.0.0.1:18080  local  user    mtls
+* kind  https://127.0.0.1:18081  local  user    mtls

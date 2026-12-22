@@ -8,11 +8,13 @@ opensandbox-architecture 글과 같은 계열의 Theory, Analysis 분석 글.
 - 2026-12-22 초안 작성 완료 (draft: true, KR만). 섹션 구성 — 1. OpenShell(구성 요소) / 1.1 Test 환경 구축 /
   2. Kubernetes 위의 Sandbox / 3. 네트워크 정책 집행 경로 / 4. 참조.
 - 그림 3장 자리만 비워둠 (전체 아키텍처 / Kubernetes Runtime 구성 / 네트워크 중재 경로) — HTML 주석으로 표시.
-- 본문 Shell/File/Text는 전부 dumps/와 manifests/의 실측에서 발췌 (Shell 1~8, File 1~2, Text 1).
-- 분석 기준 Version: gateway/supervisor 0.1.9, CLI 0.1.13 (ghcr.io/nvidia/openshell).
-- 테스트 sandbox(demo)는 실측 후 삭제 완료 (dumps/sandbox-lifecycle/06-delete.txt). dev 클러스터의
-  Gateway 설치는 유지. 로컬 CLI는 brew openshell 0.1.13, gateway 등록명 "dev"(mtls 번들
-  ~/.config/openshell/gateways/dev/mtls, port-forward 18080 기반 — 재실험시 port-forward 재실행 필요).
+- 본문 Shell/File/Text는 전부 dumps/와 manifests/의 실측에서 발췌 (Shell 1~8, File 1~3, Text 1).
+- 분석 기준 Version: 0.1.13 (chart/gateway/supervisor/CLI 동일).
+- 테스트 sandbox(demo)는 실측 후 삭제 완료 (dumps/sandbox-lifecycle/06-delete.txt). Kind Cluster
+  `openshell`은 로컬에 유지 중 — 불필요하면 `kind delete cluster --name openshell`.
+- 0.1.13 버전 차이 메모: 기본 filesystem 정책에 /sys/fs/cgroup 추가, 라이브 Sandbox에서 read_only 경로
+  제거 변경은 거부됨("cannot be removed on a live sandbox"), 네트워크 정책만의 변경은 재시작 없이 반영됨
+  (0.1.9에서는 filesystem 포함 policy set시 runtime 교체로 main process가 종료됐었음).
 
 ## 실측에서 확인된 핵심 (본문 반영됨)
 
@@ -20,21 +22,21 @@ opensandbox-architecture 글과 같은 계열의 Theory, Analysis 분석 글.
 - Policy DNS: hostname마다 198.18.0.0/15 합성 IP 발급, synthetic IP→hostname 매핑으로 TCP를 정책 판정.
 - 정책 판정 엔진은 OPA (감사 로그 engine:opa), 감사 로그는 OCSF 형식 (NET:OPEN ALLOWED/DENIED + reason 코드).
 - Supervisor CA가 표준 env(SSL_CERT_FILE 등)로 주입 — TLS 종단(MITM) 기반 요청 수준 정책/자격증명 주입.
-- 정책 반영은 Supervisor의 설정 Polling이라 수십 초 지연 (실측 ~25초; policy set 직후 테스트시 주의).
-- filesystem policy 변경이 포함된 policy set은 runtime 교체를 유발해 main process가 종료될 수 있음(Completed).
+- 정책 반영은 Supervisor의 설정 Polling이라 수십 초~수 분 지연 (실측 25초~2.5분; policy set 직후 테스트시 주의).
+- (0.1.9에서) filesystem policy 변경 포함 policy set은 runtime 교체로 main process 종료(Completed) 유발 — 0.1.13 동작은 상단 버전 차이 메모 참조.
 
-## 실험 환경
+## 실험 환경 (2026-12-22 Kind로 재실측, 글 기준 환경)
 
-- 사용자 dev EKS 클러스터: context `arn:aws:eks:ap-northeast-2:651188579251:cluster/alpha-kr-dev`
-  (kubectl 현재 컨텍스트 전환 금지, --context 플래그로만 접근).
-- OpenShell Gateway: `addon-openshell` ns, StatefulSet `openshell-alpha-kr-dev`,
-  image ghcr.io/nvidia/openshell/gateway:0.1.9, sqlite DB(PVC), mTLS + JWT, fail_closed.
-  compute_driver=kubernetes, sandbox namespace=addon-openshell, boundary_port=5500,
-  supervisor image 0.1.9, default sandbox image nvcr.io/nvidia/base/ubuntu:24.04,
-  workspace_mode=shared, resource_admission/managed_ssh_ingress enabled.
-- Agent Sandbox controller(kubernetes-sigs, sandboxes.agents.x-k8s.io CRD): `addon-agent-sandbox` ns.
-  OpenShell의 k8s 드라이버가 Sandbox 리소스 + Supervisor Pod + boundary Service + NetworkPolicy + PVC 생성.
-- Gateway 설정 전문: dumps/setup/gateway-config.toml
+- 로컬 Kind Cluster `openshell` (worker 2대, k8s v1.37.0, kind v0.33.0): 생성/구성은 manifests/setup-kind.sh
+  (kind-cluster.yaml + Calico v3.33.1 + Agent Sandbox + Helm Chart 0.1.13 순서) 하나로 재현 가능.
+- 주의 1: kindnet은 NetworkPolicy 미집행 → disableDefaultCNI + Calico 필수. podSubnet은 Docker Network와
+  겹치면 안 됨 (이 환경의 kind Docker Network가 192.168.97.0/24라서 Calico 기본 192.168.0.0/16과 충돌
+  → 10.244.0.0/16으로 변경, CALICO_IPV4POOL_CIDR도 동일 지정).
+- 주의 2: Calico v3.33 CRD는 k8s 1.31에서 CEL cost 초과로 거부됨 (kind 구버전 노드) → kind 업그레이드로 해결.
+- OpenShell: ns `openshell`, StatefulSet `openshell`, chart/gateway/supervisor/CLI 모두 0.1.13 (quay.io 이미지),
+  sqlite DB(PVC), mTLS+JWT, fail_closed, boundary_port=5500, workspace_mode=shared.
+- Gateway 설정 전문: dumps/setup/gateway-config.toml. CLI gateway 등록명 "kind"(port-forward 18081).
+- 초기 실측은 사용자 dev EKS(alpha-kr-dev, 0.1.9)에서 수행했으나 Kind 재실측으로 전부 대체함.
 
 ## 핵심 개념 (공식 docs 기준)
 

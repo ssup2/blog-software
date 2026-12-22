@@ -4,42 +4,43 @@ metadata:
   annotations:
     openshell.ai/caller-driver-config-used: "false"
     openshell.ai/resource-admission-identities: '{}'
-    openshell.ai/sandbox-id: 6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b
+    openshell.ai/sandbox-id: bda5c7bd-cc1d-4065-8703-4c00cc3e81b2
     openshell.ai/sandbox-name: demo
     openshell.ai/sandbox-runtime-control-connection: runtime-initiated
-    openshell.ai/sandbox-runtime-control-generation: 022f500b-eff2-4a35-b7c8-d5f4140e60ec
+    openshell.ai/sandbox-runtime-control-generation: 5a976086fa612b6451466089c312a8b2d997f1076aff97a0454322866c8d404b
     openshell.ai/sandbox-runtime-control-policy-generation: "1"
-    openshell.ai/sandbox-runtime-control-policy-uid: 33698f9d-e261-40e4-b1b9-c761f45ab96c
-    openshell.ai/sandbox-runtime-generation: 022f500b-eff2-4a35-b7c8-d5f4140e60ec
+    openshell.ai/sandbox-runtime-control-policy-uid: c05a559f-f678-45cd-9958-7226265926de
+    openshell.ai/sandbox-runtime-generation: 5a976086fa612b6451466089c312a8b2d997f1076aff97a0454322866c8d404b
     openshell.ai/sandbox-runtime-log-level: info
     openshell.ai/sandbox-runtime-main-process-spec: '{"version":1,"command":["sleep","3600"],"tty":false,"await_main_process_attachment":false}'
     openshell.ai/sandbox-runtime-network-policy-generation: "1"
-    openshell.ai/sandbox-runtime-network-policy-uid: 8391d299-ade1-4a00-9209-b25780c90e9b
+    openshell.ai/sandbox-runtime-network-policy-uid: 620c1abb-6813-49c3-b48f-f07ec6494a25
     openshell.ai/sandbox-runtime-readiness: ready
-    openshell.ai/sandbox-runtime-supervisor-uid: e199c1e1-524b-4553-b9ae-4e21ab0b2659
-    openshell.ai/sandbox-runtime-workload-uid: fee937d4-3b4c-4e91-9fce-d26d0f846b7f
+    openshell.ai/sandbox-runtime-supervisor-uid: a705c395-a8b8-4b1f-810c-afc4ec6678a1
+    openshell.ai/sandbox-runtime-workload-gateway-generation: 18937351-9092-466f-9c3f-97877bad618a
+    openshell.ai/sandbox-runtime-workload-uid: ffe6f83b-cd11-489e-9569-313b5e1341ff
     openshell.ai/sandbox-workspace: default
-  creationTimestamp: "2026-12-22T02:17:51Z"
-  generation: 6
+  creationTimestamp: "2026-12-22T05:15:05Z"
+  generation: 2
   labels:
-    openshell.ai/gateway-id: openshell-alpha-kr-dev
+    openshell.ai/gateway-id: openshell
     openshell.ai/managed-by: openshell
-    openshell.ai/sandbox-id: 6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b
+    openshell.ai/sandbox-id: bda5c7bd-cc1d-4065-8703-4c00cc3e81b2
     openshell.ai/sandbox-name: demo
     openshell.ai/sandbox-workspace: default
   name: default--demo
-  namespace: addon-openshell
-  resourceVersion: "1305016274"
-  uid: 234ffa68-9632-4c1c-84c6-e0d9c16c3a8d
+  namespace: openshell
+  resourceVersion: "1578"
+  uid: 896ebe53-0f96-46d1-947d-31499eb056a6
 spec:
   failedPodPolicy: Retain
   operatingMode: Running
   podTemplate:
     metadata:
       annotations:
-        openshell.ai/sandbox-id: 6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b
+        openshell.ai/sandbox-id: bda5c7bd-cc1d-4065-8703-4c00cc3e81b2
       labels:
-        openshell.ai/boundary-pair: 6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b
+        openshell.ai/boundary-pair: bda5c7bd-cc1d-4065-8703-4c00cc3e81b2
         openshell.ai/boundary-role: workload
     spec:
       automountServiceAccountToken: false
@@ -50,7 +51,7 @@ spec:
         - /.openshell/state/bootstrap/boundary.json
         env:
         - name: OPENSHELL_TELEMETRY_ENABLED
-          value: "false"
+          value: "true"
         - name: OPENSHELL_OCI_IMAGE_USER
           value: ""
         - name: OPENSHELL_SANDBOX_UID
@@ -84,6 +85,7 @@ spec:
           name: openshell-run
         - mountPath: /sandbox
           name: workspace
+          subPath: sandbox
       dnsConfig:
         nameservers:
         - 127.0.0.53
@@ -98,12 +100,11 @@ spec:
       hostIPC: false
       hostNetwork: false
       hostPID: false
-      imagePullSecrets: []
       initContainers:
       - command:
         - /openshell-sandbox
         - bootstrap
-        image: ghcr.io/nvidia/openshell/sandbox:0.1.9
+        image: quay.io/ai-openshell/sandbox:0.1.13
         imagePullPolicy: IfNotPresent
         name: openshell-sandbox-bootstrap
         securityContext:
@@ -125,7 +126,7 @@ spec:
           name: openshell-runtime-state
       - command:
         - /.openshell/runtime/openshell-sandbox
-        - seed-workspace
+        - seed-private-workspace
         image: nvcr.io/nvidia/base/ubuntu:24.04
         name: workspace-init
         securityContext:
@@ -159,7 +160,7 @@ spec:
         sysctls:
         - name: net.ipv4.ip_unprivileged_port_start
           value: "0"
-      serviceAccountName: openshell-alpha-kr-dev-sandbox
+      serviceAccountName: openshell-sandbox
       shareProcessNamespace: false
       volumes:
       - emptyDir:
@@ -171,7 +172,7 @@ spec:
       - name: openshell-sandbox-bootstrap
         secret:
           defaultMode: 288
-          secretName: os-sandbox-6d9ca085-5257-4b3d-b3cf-f3db5c3fa73b-022f500beff2
+          secretName: os-sandbox-bda5c7bd-cc1d-4065-8703-4c00cc3e81b2-5a976086fa61
       - downwardAPI:
           items:
           - fieldRef:
@@ -193,25 +194,25 @@ spec:
           storage: 2Gi
 status:
   conditions:
-  - lastTransitionTime: "2026-12-22T04:32:41Z"
+  - lastTransitionTime: "2026-12-22T05:15:06Z"
     message: Sandbox is not suspended
-    observedGeneration: 6
+    observedGeneration: 2
     reason: NotSuspended
     status: "False"
     type: Suspended
-  - lastTransitionTime: "2026-12-22T04:32:50Z"
-    message: Pod is Ready
-    observedGeneration: 6
-    reason: DependenciesReady
-    status: "True"
-    type: Ready
-  - lastTransitionTime: "2026-12-22T04:32:41Z"
+  - lastTransitionTime: "2026-12-22T05:15:11Z"
     message: ""
-    observedGeneration: 6
+    observedGeneration: 2
     reason: PodScheduled
     status: "True"
     type: PodScheduled
-  nodeName: ip-10-210-72-47.ap-northeast-2.compute.internal
+  - lastTransitionTime: "2026-12-22T05:15:36Z"
+    message: Pod is Ready
+    observedGeneration: 2
+    reason: DependenciesReady
+    status: "True"
+    type: Ready
+  nodeName: openshell-worker2
   podIPs:
-  - 10.210.76.208
-  selector: agents.x-k8s.io/sandbox-name-hash=523e82a3
+  - 10.244.227.71
+  selector: agents.x-k8s.io/sandbox-name-hash=523e82a3,agents.x-k8s.io/sandbox-uid=896ebe53-0f96-46d1-947d-31499eb056a6
