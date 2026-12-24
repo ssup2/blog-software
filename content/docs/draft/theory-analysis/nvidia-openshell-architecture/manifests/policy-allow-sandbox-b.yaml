@@ -1,0 +1,26 @@
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only:
+    - /bin
+    - /usr
+    - /lib
+    - /proc
+    - /dev/urandom
+    - /etc
+    - /var/log
+    - /sys/fs/cgroup
+  read_write:
+    - /tmp
+    - /dev/null
+landlock:
+  compatibility: best_effort
+network_policies:
+  allow_sandbox_b:
+    endpoints:
+      - host: 10.244.145.79
+        port: 5500
+      - host: os-boundary-71508ecb-8f51-47ea-9855-eccef944ab10.openshell.svc.cluster.local
+        port: 5500
+    binaries:
+      - path: /usr/bin/bash

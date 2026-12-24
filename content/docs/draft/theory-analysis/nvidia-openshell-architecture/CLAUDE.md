@@ -7,8 +7,9 @@ opensandbox-architecture 글과 같은 계열의 Theory, Analysis 분석 글.
 
 - 2026-12-22 초안 작성 완료 (draft: true, KR만). 섹션 구성 — 1. OpenShell(구성 요소) / 1.1 Test 환경 구축 /
   2. Kubernetes 위의 Sandbox / 3. 네트워크 정책 집행 경로 / 4. 참조.
-- 그림 3장 자리만 비워둠 (전체 아키텍처 / Kubernetes Runtime 구성 / 네트워크 중재 경로) — HTML 주석으로 표시.
-- 본문 Shell/File/Text는 전부 dumps/와 manifests/의 실측에서 발췌 (Shell 1~8, File 1~3, Text 1).
+- 그림 3장 반영 완료 (전체 아키텍처 / Kubernetes Resource 구성 / 네트워크 중재 경로) — images/generate_figures.py로
+  생성 (matplotlib, Karpenter 글과 동일한 스타일).
+- 본문 Shell/File/Text는 전부 dumps/와 manifests/의 실측에서 발췌 (Shell 1~9, File 1~3, Text 1).
 - 분석 기준 Version: 0.1.13 (chart/gateway/supervisor/CLI 동일).
 - 테스트 sandbox(demo)는 실측 후 삭제 완료 (dumps/sandbox-lifecycle/06-delete.txt). Kind Cluster
   `openshell`은 로컬에 유지 중 — 불필요하면 `kind delete cluster --name openshell`.
@@ -23,6 +24,15 @@ opensandbox-architecture 글과 같은 계열의 Theory, Analysis 분석 글.
 - 정책 판정 엔진은 OPA (감사 로그 engine:opa), 감사 로그는 OCSF 형식 (NET:OPEN ALLOWED/DENIED + reason 코드).
 - Supervisor CA가 표준 env(SSL_CERT_FILE 등)로 주입 — TLS 종단(MITM) 기반 요청 수준 정책/자격증명 주입.
 - 정책 반영은 Supervisor의 설정 Polling이라 수십 초~수 분 지연 (실측 25초~2.5분; policy set 직후 테스트시 주의).
+- Supervisor Pod는 Gateway가 직접 생성 (managedFields manager가 workload는 sandbox-controller, supervisor는 아님),
+  ownerReference는 Sandbox CR → Sandbox 삭제시 함께 GC (dumps/sandbox-lifecycle/07-supervisor-owner.txt,
+  2026-12-23 demo2 임시 재생성으로 확인 후 삭제). Gateway Pod의 Volume 소스는 dumps/setup/gateway-pod-volumes.txt.
+- Sandbox 간 통신(sb-a→sb-b, 2026-12-23 실측, 본문 3장 [Shell 9]로 반영): raw Pod IP는 정책 허용과 무관하게 항상 EPERM
+  (합성 IP 경유만 가능), Service hostname을 정책 허용하면 Policy DNS가 매핑까지 만들지만 connect는 runtime
+  network broker에서 거부 (NET:OPEN 로그 없음) — Cluster 내부 대역 목적지는 중계 안 열림. 상세는
+  dumps/policy/05-sandbox-to-sandbox.txt, 정책은 manifests/policy-allow-sandbox-b.yaml. sb-a/sb-b 삭제 완료.
+- 동일 Sandbox 자기 자신(127.0.0.1 boundary port, 자기 Pod IP)으로의 connect도 기본 정책에서 EPERM
+  (2026-12-24 sb-c 실측, 같은 dump [7]절) — 합성 IP가 아닌 모든 목적지가 거부되는 동일 메커니즘.
 - (0.1.9에서) filesystem policy 변경 포함 policy set은 runtime 교체로 main process 종료(Completed) 유발 — 0.1.13 동작은 상단 버전 차이 메모 참조.
 
 ## 실험 환경 (2026-12-22 Kind로 재실측, 글 기준 환경)

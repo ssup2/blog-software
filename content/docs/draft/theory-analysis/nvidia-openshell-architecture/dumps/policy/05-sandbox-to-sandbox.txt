@@ -1,0 +1,65 @@
+# Sandbox 간 통신 실측 (2026-12-23, sb-a -> sb-b, 0.1.13 Kind)
+# sb-b pod IP: 10.244.145.79, sb-b boundary svc: os-boundary-71508ecb-...(10.96.222.170)
+
+## [1] 기본 정책: 상대 Pod IP로 connect -> connect 단계 EPERM
+
+$ openshell sandbox exec sb-a -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/10.244.145.79/5500" && echo TCP_OK || echo TCP_BLOCKED'
+bash: connect: Permission denied
+bash: line 1: /dev/tcp/10.244.145.79/5500: Permission denied
+TCP_BLOCKED
+
+## [2] 기본 정책: 상대 boundary Service 이름 DNS -> 합성 IP 반환 (Cluster 내부 이름도 Policy DNS가 staging)
+
+$ openshell sandbox exec sb-a -- getent hosts os-boundary-71508ecb-8f51-47ea-9855-eccef944ab10.openshell.svc.cluster.local
+198.18.0.2      os-boundary-71508ecb-8f51-47ea-9855-eccef944ab10.openshell.svc.cluster.local
+
+## [3] 허용 정책 적용 (manifests/policy-allow-sandbox-b.yaml: raw IP와 Service hostname 둘 다 bash에 허용)
+
+$ openshell policy set --policy manifests/policy-allow-sandbox-b.yaml sb-a
+✓ Policy version 3 submitted (hash: 6ad5de0df03d)
+
+(supervisor log)
+2026-12-23T11:20:12.664Z OCSF CONFIG:LOADED [INFO] Policy reloaded successfully [policy_hash:6ad5de0df03d...]
+
+## [4] 허용 정책 이후에도 양쪽 모두 connect EPERM
+
+$ openshell sandbox exec sb-a -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/10.244.145.79/5500" && echo TCP_OK || echo TCP_BLOCKED'
+bash: connect: Permission denied
+TCP_BLOCKED
+
+$ openshell sandbox exec sb-a -- bash -c 'timeout 7 bash -c "echo > /dev/tcp/os-boundary-71508ecb-....openshell.svc.cluster.local/5500" && echo TCP_OK || echo TCP_BLOCKED'
+bash: connect: Permission denied
+TCP_BLOCKED
+
+## [5] Supervisor 로그: Policy DNS는 이름을 승인하고 매핑까지 만들었지만 NET:OPEN 판정 기록은 없음
+
+2026-12-23T11:41:50.596Z OCSF CONFIG:PUBLISHED [INFO] Policy DNS mapped os-boundary-71508ecb-....openshell.svc.cluster.local resolved=10.96.222.170 synthetic=198.18.0.2 ports=5500 mapping_id=509eb564-...
+(NET:OPEN ALLOWED/DENIED 항목 없음)
+
+## [6] Workload의 Sandbox Runtime 로그: network broker가 connect(syscall 203)를 거부
+
+2026-12-23T11:41:50.596Z WARN openshell_sandbox::network_broker: sandbox network notification denied (tid=96, syscall=203): Permission denied (os error 13)
+
+## [7] 동일 Sandbox 자기 자신으로의 연결도 동일하게 거부 (sb-c, 기본 정책, 2026-12-24)
+
+$ openshell sandbox exec sb-c -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/127.0.0.1/5500" && echo TCP_OK || echo TCP_BLOCKED'
+bash: line 1: /dev/tcp/127.0.0.1/5500: Permission denied
+TCP_BLOCKED
+
+$ openshell sandbox exec sb-c -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/10.244.145.85/5500" && echo TCP_OK || echo TCP_BLOCKED'
+bash: line 1: /dev/tcp/10.244.145.85/5500: Permission denied
+TCP_BLOCKED
+
+- 127.0.0.1(자기 boundary port, 실제 Listener 존재)과 자기 Pod IP 모두 connect 단계 EPERM.
+- "다른 Sandbox라서"가 아니라, 합성 IP(198.18.0.0/15)가 아닌 모든 목적지의 connect가 거부되는
+  동일한 메커니즘이다. loopback도 예외가 아니다.
+
+## 해석
+
+- 기본 정책에서는 외부 목적지와 동일하게 deny-by-default로 EPERM.
+- raw IP 연결은 정책에 IP를 허용해도 항상 EPERM — egress는 Policy DNS의 합성 IP 경유만 가능한 구조.
+- Service hostname을 정책에 허용하면 Policy DNS가 승인·매핑(resolved가 Cluster 내부 10.96.x)까지 하지만,
+  TCP connect는 Sandbox Runtime의 network broker 단계에서 거부되고 OPA(NET:OPEN) 판정 로그도 남지 않음.
+  즉 Cluster 내부 대역으로 resolve되는 목적지는 정책 허용과 무관하게 중계가 열리지 않았다.
+- 설령 중계가 열려도 상대 Workload의 NetworkPolicy가 Ingress를 짝 Supervisor의 5500 Port로만
+  허용하므로 CNI 수준에서 다시 차단되는 이중 방어 구조다.

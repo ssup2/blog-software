@@ -1,0 +1,11 @@
+$ kubectl -n openshell get pod openshell-0 -o jsonpath=... (volume name -> cm/secret/pvc source)
+openshell-data -> cm: secret: pvc:openshell-data-openshell-0
+gateway-config -> cm:openshell-config secret: pvc:
+sandbox-jwt -> cm: secret:openshell-jwt-keys pvc:
+gateway-peer-token -> cm: secret: pvc:
+tls-cert -> cm: secret:openshell-server-tls pvc:
+peer-client-tls -> cm: secret:openshell-client-tls pvc:
+tls-client-ca -> cm: secret:openshell-server-tls pvc:
+gateway-state -> cm: secret: pvc:
+gateway-tmp -> cm: secret: pvc:
+kube-api-access-72stb -> cm: secret: pvc:

@@ -1,0 +1,14 @@
+$ kubectl -n openshell get pod os-supervisor-33d406f3-e20c-41ef-b2df-f495eeaa8990 -o jsonpath={.metadata.ownerReferences}
+[{"apiVersion":"agents.x-k8s.io/v1beta1","blockOwnerDeletion":false,"kind":"Sandbox","name":"default--demo2","uid":"3de77c85-ccd6-4832-b7b3-5adcf56f881f"}]
+
+$ kubectl -n openshell get pod os-supervisor-33d406f3-e20c-41ef-b2df-f495eeaa8990 -o jsonpath=... (managedFields managers)
+unknown Update
+calico Update
+kubelet Update
+
+$ kubectl -n openshell get pod default--demo2 -o jsonpath=... (ownerReferences kind/name + managedFields managers)
+Sandbox / default--demo2
+kube-scheduler Update
+sandbox-controller Update
+calico Update
+kubelet Update

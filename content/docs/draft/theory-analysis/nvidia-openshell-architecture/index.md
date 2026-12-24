@@ -5,9 +5,9 @@ draft: true
 
 **OpenShell**은 NVIDIA가 공개한 AI Agent용 Sandbox Runtime이다. Agent를 정책이 지배하는 Sandbox 안에서 실행하면서 파일 접근, System Call, 네트워크 연결을 Kernel 수준에서 통제하고, 정책이 허용하지 않는 모든 동작을 거부한다. Rust로 작성된 Apache 2.0 오픈소스이며, 본 글은 0.1.13 Version을 기준으로 Kubernetes Runtime 위에서의 Architecture를 분석한다.
 
-<!-- 그림 자리: [Figure 1] OpenShell 전체 아키텍처 (CLI - Gateway - Supervisor - Sandbox Workload, 신뢰 경계 표시) -->
+{{< figure caption="[Figure 1] OpenShell 전체 Architecture" src="images/overall-architecture.png" width="900px" >}}
 
-OpenShell의 구성 요소는 신뢰 경계를 기준으로 나뉜다.
+OpenShell의 구성 요소는 [Figure 1]과 같이 신뢰 경계를 기준으로 나뉜다.
 
 - **Gateway** : Control Plane에 해당한다. Sandbox의 생성과 삭제 같은 Lifecycle을 관리하고, 정책과 Provider 자격증명을 보관하여 Sandbox에 전달하며, 사용자 인증(mTLS, OIDC)과 Sandbox로의 접속(SSH 터널, Service Routing)을 담당한다. Sandbox를 실제로 만드는 방식은 Compute Driver로 추상화되어 있고 Docker, Podman, Kubernetes, MicroVM을 지원한다.
 - **Supervisor** : 신뢰 경계의 신뢰 측에서 동작하는 정책 판정자다. Sandbox가 중계한 네트워크 요청을 정책과 대조하고, 승인된 요청만 실제 연결을 열어 대신 중계하며, 정책이 허용하는 목적지에만 실제 자격증명을 주입한다. Gateway와의 연결을 유지하면서 정책 갱신과 로그 전달도 담당한다.
@@ -144,7 +144,18 @@ container: supervisor image=quay.io/ai-openshell/supervisor:0.1.13
 
 [Shell 5]와 같이 Workload Pod는 Init Container 두 개로 실행을 준비한다. `openshell-sandbox-bootstrap`이 Sandbox Runtime 바이너리를 Volume에 풀어 Workload 이미지 안에 주입하고, Agent Container는 Capability가 모두 제거된 비root 사용자(`10001`)로 실행된다. 사용자 이미지에 OpenShell 관련 내용을 포함할 필요가 없는 구조다.
 
-<!-- 그림 자리: [Figure 2] Kubernetes Runtime 구성 (Workload Pod, Supervisor Pod, boundary Service, NetworkPolicy, PVC) -->
+{{< figure caption="[Figure 2] Sandbox 하나가 만들어내는 Kubernetes Resource 구성" src="images/kubernetes-resources.png" width="1000px" >}}
+
+[Figure 2]는 지금까지 확인한 Kubernetes Resource들의 관계를 나타내고 있다. 각 Object의 역할은 다음과 같다.
+
+- **StatefulSet** `openshell` : Gateway 본체다. Service `openshell`로 gRPC API(8080)와 Metrics(9090)를 노출하고, Headless Service `openshell-peer`가 Pod의 고정 DNS 이름을 제공한다. Gateway Pod는 설정 파일(gateway.toml)을 ConfigMap `openshell-config`로, mTLS 인증서와 JWT Key를 Secret(`openshell-server-tls`, `openshell-jwt-keys`, `openshell-client-tls`)으로 마운트하며, 상태는 PVC `openshell-data-openshell-0` 위의 sqlite에 저장한다. CLI는 이 중 `openshell-client-tls`의 Client 인증서를 복사해 이용한다.
+- **Sandbox** `default--demo` : Gateway의 Kubernetes Driver가 생성하는 Agent Sandbox CRD의 인스턴스다. Workload Pod의 `podTemplate`과 Workspace PVC의 `volumeClaimTemplates`를 담고 있으며, Agent Sandbox Controller가 이를 감시하여 Workload Pod와 Workspace PVC를 생성한다.
+- **Workload Pod** `default--demo` : Agent가 실행되는 비신뢰 측 Pod다. Init Container가 Sandbox Runtime을 주입하고, Secret `os-sandbox-<id>`로부터 Bootstrap 설정을 전달받는다.
+- **Supervisor Pod** `os-supervisor-<id>` : 신뢰 측에서 정책 판정을 담당하는 Pod다. Workload와 Pod 수준에서 분리되어 있어 Agent가 Supervisor의 메모리와 설정에 접근할 수 없다. Agent Sandbox Controller가 아니라 Gateway가 직접 생성하며, `ownerReference`가 Sandbox를 가리키고 있어 Sandbox가 삭제되면 함께 정리된다.
+- **Service** `os-boundary-<id>`, `os-supervisor-<id>` : 각각 Workload의 `boundary_port`(5500)와 Supervisor의 5500 Port를 가리키며, 두 Pod 사이의 중재 채널이 Node 배치와 무관하게 유지되도록 한다.
+- **NetworkPolicy** `openshell-sandbox-workloads`, `os-control-<id>`, `openshell-sandbox-supervisors` : Workload의 Ingress와 Egress를 짝 Supervisor의 5500 Port로만 제한하고, Supervisor에는 전체 Egress를 허용한다. `openshell-sandbox-ssh`는 Gateway가 관리하는 Pod(`openshell.ai/managed-by=openshell`)를 대상으로 SSH 접속 경로를 허용한다.
+- **PVC** `workspace-default--demo` : Sandbox의 Workspace(`/sandbox`)를 보존하는 저장소다.
+- **Secret** `os-sandbox-<id>` : Sandbox Runtime의 Bootstrap 설정을 담아 Workload Pod에 Volume으로 전달한다.
 
 NetworkPolicy는 신뢰 경계의 바깥 울타리(Outer Network Fence) 역할을 한다. Workload Pod는 Ingress로 Supervisor의 `boundary_port` 접속만 허용받고, Egress도 자신과 짝(`openshell.ai/boundary-pair`)인 Supervisor를 향한 5500 Port만 허용된다. 즉 Workload가 먼저 여는 연결은 Supervisor와의 중재 채널이 유일하고, 그 밖의 모든 Egress는 CNI Plugin 수준에서 차단된다. 반면 Supervisor Pod는 자유로운 Egress를 가지며, 승인된 요청의 실제 연결은 모두 Supervisor가 연다.
 
@@ -215,9 +226,27 @@ OCSF NET:OPEN [MED] DENIED /usr/bin/bash(105) -> google.com:443 [policy:- engine
 
 [Text 1]은 Supervisor Pod의 로그에서 발췌한 정책 판정 기록이다. 모든 허용과 거부가 OCSF 형식으로 남고, 요청 Binary, 목적지, 매칭된 정책 이름, 판정 엔진(`engine:opa`), 거부 사유 코드까지 포함된다. 네트워크 규칙의 실제 판정은 Supervisor 내부의 OPA 엔진이 수행하는 것을 확인할 수 있다.
 
-<!-- 그림 자리: [Figure 3] 네트워크 요청 중재 경로 (agent connect() → seccomp notify → Sandbox Runtime → Sandbox Protocol → Supervisor(OPA) → 실제 연결) -->
+{{< figure caption="[Figure 3] 네트워크 요청 중재 경로" src="images/mediation-path.png" width="900px" >}}
 
-전체 경로를 정리하면 다음과 같다. Agent가 TCP 연결을 열거나 DNS를 조회하면, Sandbox Runtime이 seccomp User Notification으로 이를 가로채고 `/proc` 관찰로 호출 Binary를 식별한다. 요청은 Supervisor와의 단일 중재 채널(TLS와 Sandbox JWT로 인증되는 HTTP/2 연결, Kubernetes에서는 boundary Service의 TCP)을 통해 전달되고, Supervisor가 OPA로 정책을 판정하여 승인된 경우에만 실제 연결을 열어 중계한다. Workload의 다른 모든 Egress는 NetworkPolicy가 막고 있으므로, Agent는 어떤 방법으로도 이 중재 경로를 우회할 수 없다. Supervisor와의 연결이 끊어지면 Agent는 동결(Freeze)되는 Fail-Closed 설계다.
+[Figure 3]은 네트워크 요청이 중재되는 전체 경로를 나타내고 있다. Agent가 TCP 연결을 열거나 DNS를 조회하면, Sandbox Runtime이 seccomp User Notification으로 이를 가로채고 `/proc` 관찰로 호출 Binary를 식별한다. 요청은 Supervisor와의 단일 중재 채널(TLS와 Sandbox JWT로 인증되는 HTTP/2 연결, Kubernetes에서는 boundary Service의 TCP)을 통해 전달되고, Supervisor가 OPA로 정책을 판정하여 승인된 경우에만 실제 연결을 열어 중계한다. Workload의 다른 모든 Egress는 NetworkPolicy가 막고 있으므로, Agent는 어떤 방법으로도 이 중재 경로를 우회할 수 없다. Supervisor와의 연결이 끊어지면 Agent는 동결(Freeze)되는 Fail-Closed 설계다.
+
+```shell {caption="[Shell 9] Sandbox 간 연결과 자기 자신으로의 연결 시도"}
+$ openshell sandbox exec sb-a -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/10.244.145.79/5500" && echo TCP_OK || echo TCP_BLOCKED'
+bash: connect: Permission denied
+bash: line 1: /dev/tcp/10.244.145.79/5500: Permission denied
+TCP_BLOCKED
+
+$ openshell sandbox exec sb-a -- getent hosts os-boundary-71508ecb-....openshell.svc.cluster.local
+198.18.0.2      os-boundary-71508ecb-....openshell.svc.cluster.local
+
+$ openshell sandbox exec sb-c -- bash -c 'timeout 5 bash -c "echo > /dev/tcp/127.0.0.1/5500" && echo TCP_OK || echo TCP_BLOCKED'
+bash: line 1: /dev/tcp/127.0.0.1/5500: Permission denied
+TCP_BLOCKED
+```
+
+[Shell 9]는 Sandbox 사이의 연결과 Sandbox가 자기 자신으로 여는 연결을 시도한 결과다. Sandbox sb-a에서 다른 Sandbox sb-b의 Pod IP(`10.244.145.79`)로의 연결도, Sandbox sb-c에서 자기 Pod 안의 boundary Port(실제 Listener가 있는 `127.0.0.1:5500`)로의 연결도 모두 connect 단계에서 거부된다. 다른 Sandbox라서 막히는 것이 아니라, seccomp로 가로챈 connect는 합성 IP 대역이 아닌 모든 목적지가 거부되기 때문에 loopback과 자기 Pod IP도 예외가 아니다. Cluster 내부 Service 이름의 DNS 조회 역시 실제 ClusterIP 대신 합성 IP가 반환된다. 지면 관계상 Service 이름의 UUID는 축약하였다.
+
+정책으로 허용해도 Sandbox 간 연결은 열리지 않는다. 정책 `endpoints`에 상대 Pod IP를 넣는 것은 합성 IP 경유 구조상 효과가 없고, 상대 boundary Service의 Hostname을 넣으면 Policy DNS가 승인과 매핑까지 수행하지만 Cluster 내부 대역으로 resolve되는 목적지는 Sandbox Runtime의 **Network Broker** 단계에서 거부되어 OPA 판정 로그조차 남지 않는다. 설령 중계가 열리더라도 상대 Workload의 NetworkPolicy가 Ingress를 짝 Supervisor의 5500 Port만 허용하므로 CNI 수준에서 다시 차단된다. Sandbox는 서로에게도, 자기 자신에게도 정책 밖의 연결을 열 수 없다.
 
 ## 4. 참조
 
