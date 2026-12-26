@@ -152,26 +152,26 @@ def fig_eks():
     box(ax, 80, 120, 840, 160, NAVY, [], ls="--", lw=1.6)
     ax.text(500, 145, "Namespace: dagster (Control Plane)", color=NAVY,
             fontsize=FS, ha="center", va="center", fontweight="bold")
-    box(ax, 120, 180, 220, 70, NAVY, ["Webserver 파드"], align="center",
+    box(ax, 120, 180, 220, 70, NAVY, ["Webserver Pod"], align="center",
         fs=FS - 1)
-    box(ax, 390, 180, 220, 70, NAVY, ["Daemon 파드"], align="center",
+    box(ax, 390, 180, 220, 70, NAVY, ["Daemon Pod"], align="center",
         fs=FS - 1)
 
     # team namespaces
     box(ax, 80, 340, 400, 360, OLIVE, [], ls="--", lw=1.6)
     ax.text(280, 365, "Namespace: 팀 A", color=OLIVE, fontsize=FS,
             ha="center", va="center", fontweight="bold")
-    box(ax, 120, 400, 320, 80, OLIVE, ["Code Server 파드"], align="center",
+    box(ax, 120, 400, 320, 80, OLIVE, ["Code Server Pod"], align="center",
         fs=FS - 1)
-    box(ax, 120, 530, 320, 120, OLIVE, ["Run Job 파드", "(Run마다 생성, 종료)"],
+    box(ax, 120, 530, 320, 120, OLIVE, ["Run Job Pod", "(Run마다 생성, 종료)"],
         align="center", fs=FS - 1)
 
     box(ax, 520, 340, 400, 360, OLIVE, [], ls="--", lw=1.6)
     ax.text(720, 365, "Namespace: 팀 B", color=OLIVE, fontsize=FS,
             ha="center", va="center", fontweight="bold")
-    box(ax, 560, 400, 320, 80, OLIVE, ["Code Server 파드"], align="center",
+    box(ax, 560, 400, 320, 80, OLIVE, ["Code Server Pod"], align="center",
         fs=FS - 1)
-    box(ax, 560, 530, 320, 120, OLIVE, ["Run Job 파드", "(Run마다 생성, 종료)"],
+    box(ax, 560, 530, 320, 120, OLIVE, ["Run Job Pod", "(Run마다 생성, 종료)"],
         align="center", fs=FS - 1)
 
     arrow(ax, 280, 280, 280, 400, NAVY, "gRPC", lpos=0.4, loff=(32, 0))
@@ -184,17 +184,23 @@ def fig_eks():
         align="center", fs=FS - 1)
     arrow(ax, 920, 190, 1020, 160, GRAY, None, style="--")
 
-    box(ax, 1020, 280, 280, 140, NAVY, [
-        "권한 관리 (팀 단위)",
+    box(ax, 1020, 260, 280, 140, NAVY, [
+        "App 권한 관리",
+        "(S3, Database, BigQuery)",
         "비용 관리",
     ], title="Kontrol (사내 IDP)", align="center", fs=FS - 1)
-    arrow(ax, 1020, 350, 960, 350, NAVY, None)
+    arrow(ax, 1020, 330, 960, 330, NAVY, None)
 
-    box(ax, 1020, 500, 280, 120, GRAY, [
+    box(ax, 1020, 460, 280, 80, NAVY, [
+        "Code Server GitOps 배포",
+    ], title="ArgoCD", align="center", fs=FS - 1)
+    arrow(ax, 1020, 500, 960, 500, NAVY, None)
+
+    box(ax, 1020, 600, 280, 110, GRAY, [
         "Prometheus, Loki",
-        "(모든 파드 공통)",
+        "(모든 Pod 공통)",
     ], title="모니터링", align="center", fs=FS - 1)
-    arrow(ax, 1020, 560, 960, 560, GRAY, None, style="--")
+    arrow(ax, 1020, 655, 960, 655, GRAY, None, style="--")
 
     save(fig, "eks-architecture.png")
 
@@ -207,25 +213,25 @@ def fig_all_pods():
     box(ax, 40, 70, 1160, 500, GRAY, [], title="EKS Cluster", ls="--", lw=1.6)
 
     box(ax, 390, 120, 460, 110, NAVY, [
-        "Webserver 파드, Daemon 파드",
+        "Webserver Pod, Daemon Pod",
     ], title="Control Plane", align="center")
 
     box(ax, 150, 360, 380, 170, OLIVE, [
-        "팀별 파드 (상시 동작)",
+        "팀별 Pod (상시 동작)",
         "파이프라인 코드 보유",
-    ], title="Code Server 파드", align="center")
+    ], title="Code Server Pod", align="center")
 
     box(ax, 710, 360, 380, 170, OLIVE, [
         "Run마다 생성됐다가",
         "끝나면 사라짐",
-    ], title="Run 파드 (K8s Job)", align="center")
+    ], title="Run Pod (K8s Job)", align="center")
 
     arrow(ax, 450, 230, 250, 360, NAVY, "gRPC", lpos=0.5, loff=(-45, 0))
     arrow(ax, 790, 230, 990, 360, NAVY, "Run = K8s Job", lpos=0.5,
           loff=(115, 0))
 
     ax.text(620, 615, "상시로 떠 있는 것은 Control Plane과 Code Server뿐 —"
-                      " 실제 연산은 필요한 순간에만 생기는 파드",
+                      " 실제 연산은 필요한 순간에만 생기는 Pod",
             color=GRAY, fontsize=FS + 1, ha="center", va="center",
             fontweight="bold")
 
@@ -240,7 +246,7 @@ def fig_executors():
     # left: multiprocess executor
     box(ax, 50, 90, 520, 400, NAVY, [], title="Multiprocess Executor")
     box(ax, 80, 130, 460, 280, OLIVE, [], ls="-")
-    ax.text(310, 160, "Run 파드 (K8s Job)", color=OLIVE, fontsize=FS,
+    ax.text(310, 160, "Run Pod (K8s Job)", color=OLIVE, fontsize=FS,
             ha="center", va="center", fontweight="bold")
     box(ax, 110, 200, 120, 170, GRAY, ["Step", "프로세스"], align="center",
         fs=FS - 1)
@@ -248,26 +254,26 @@ def fig_executors():
         fs=FS - 1)
     box(ax, 390, 200, 120, 170, GRAY, ["Step", "프로세스"], align="center",
         fs=FS - 1)
-    ax.text(310, 450, "하나의 Run 파드 안에서 프로세스로 병렬 실행",
+    ax.text(310, 450, "하나의 Run Pod 안에서 프로세스로 병렬 실행",
             color=NAVY, fontsize=FS, ha="center", va="center")
 
     # right: k8s job executor
     box(ax, 670, 90, 520, 400, NAVY, [], title="K8s Job Executor")
-    box(ax, 790, 130, 280, 70, OLIVE, ["Run 파드 (K8s Job)"], align="center",
+    box(ax, 790, 130, 280, 70, OLIVE, ["Run Pod (K8s Job)"], align="center",
         fs=FS - 1)
-    box(ax, 700, 290, 140, 120, OLIVE, ["Step 파드", "(K8s Job)"],
+    box(ax, 700, 290, 140, 120, OLIVE, ["Step Pod", "(K8s Job)"],
         align="center", fs=FS - 1)
-    box(ax, 860, 290, 140, 120, OLIVE, ["Step 파드", "(K8s Job)"],
+    box(ax, 860, 290, 140, 120, OLIVE, ["Step Pod", "(K8s Job)"],
         align="center", fs=FS - 1)
-    box(ax, 1020, 290, 140, 120, OLIVE, ["Step 파드", "(K8s Job)"],
+    box(ax, 1020, 290, 140, 120, OLIVE, ["Step Pod", "(K8s Job)"],
         align="center", fs=FS - 1)
     arrow(ax, 850, 200, 775, 290, OLIVE, None)
     arrow(ax, 930, 200, 930, 290, OLIVE, None)
     arrow(ax, 1010, 200, 1085, 290, OLIVE, None)
-    ax.text(930, 450, "Step마다 별도의 파드를 생성해 실행",
+    ax.text(930, 450, "Step마다 별도의 Pod를 생성해 실행",
             color=NAVY, fontsize=FS, ha="center", va="center")
 
-    ax.text(620, 550, "두 방식 모두 Run이 끝나면 파드도 함께 사라짐",
+    ax.text(620, 550, "두 방식 모두 Run이 끝나면 Pod도 함께 사라짐",
             color=GRAY, fontsize=FS + 1, ha="center", va="center",
             fontweight="bold")
 
