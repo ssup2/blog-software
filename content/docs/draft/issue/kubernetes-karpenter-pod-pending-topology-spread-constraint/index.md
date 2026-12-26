@@ -278,7 +278,11 @@ func (t TopologyDomainGroup) ForEachDomain(pod *v1.Pod, nodeFilter TopologyNodeF
 
 {{< figure caption="[Figure 13] PR #3181의 NodePool 단위 추적 구조" src="images/pr3181-structure.png" width="900px" >}}
 
-세번째 시도인 PR #3181은 저장 단위를 Domain에서 NodePool로 뒤집었다. [Code 7], [Figure 13]과 같이 Instance Type 수와 무관하게 NodePool마다 **topologyNodePool** 하나를 Scheduling Loop당 한번만 생성하고, 해당 NodePool이 생성할 수 있는 모든 Domain이 Pointer로 공유한다. `ForEachDomain()` 함수의 `producers` 변수처럼, 코드는 Domain의 목록에 담긴 topologyNodePool들을 해당 Domain을 생성할 수 있는 주체라는 의미에서 **Producer**라고 부른다. 저장 비용이 Domain 수와 무관하게 NodePool 수에 비례하고, `Insert()` 함수의 중복 제거도 마지막으로 기록된 Producer의 Pointer 비교만으로 O(1)에 수행된다.
+세번째 시도인 PR #3181은 저장 단위를 Domain에서 NodePool로 뒤집었다. [Code 7], [Figure 13]과 같이 Instance Type 수와 무관하게 NodePool마다 **topologyNodePool** 하나를 Scheduling Loop당 한번만 생성하고, 해당 NodePool이 생성할 수 있는 모든 Domain이 Pointer로 공유한다.
+
+따라서 [Code 7]의 TopologyDomainGroup 타입은 Domain 이름을 Key로 하고, 그 Domain을 만들어낼 수 있는 topologyNodePool Pointer의 목록을 Value로 갖는 Map이 된다. [Figure 1]의 예시로 보면 두 NodePool이 모두 만들 수 있는 `us-east-1a`, `us-east-1b`에는 `[*np-2az, *np-3az]`가, np-3az만 만들 수 있는 `us-east-1c`에는 `[*np-3az]`가 담긴다.
+
+PR #3181은 이렇게 각 Domain에 매핑된 topologyNodePool을 해당 Domain의 Node를 생산할 수 있는 주체라는 의미에서 **Producer**라고 이름 붙였으며, `ForEachDomain()` 함수에서 Domain별 Producer 목록을 받는 `producers` 변수에 이 명칭이 그대로 쓰인다. 덕분에 저장 비용은 Domain 수가 아무리 늘어도 NodePool 수에 비례하는 수준에 머무르고, `Insert()` 함수의 중복 제거도 목록에 마지막으로 기록된 Producer와 새로 전달된 Pointer가 같은지 확인하는 것만으로 O(1)에 끝난다.
 
 ```go {caption="[Code 8] PR #3181의 buildDomainGroups() 함수 변경 부분"}
 func buildDomainGroups(nodePools []*v1.NodePool, instanceTypes map[string][]*cloudprovider.InstanceType) map[string]TopologyDomainGroup {
