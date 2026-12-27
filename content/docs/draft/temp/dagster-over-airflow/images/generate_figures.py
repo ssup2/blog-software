@@ -159,7 +159,7 @@ def fig_eks():
 
     # team namespaces
     box(ax, 80, 340, 400, 360, OLIVE, [], ls="--", lw=1.6)
-    ax.text(280, 365, "Namespace: 팀 A", color=OLIVE, fontsize=FS,
+    ax.text(280, 365, "Namespace: 프로젝트 A", color=OLIVE, fontsize=FS,
             ha="center", va="center", fontweight="bold")
     box(ax, 120, 400, 320, 80, OLIVE, ["Code Server Pod"], align="center",
         fs=FS - 1)
@@ -167,7 +167,7 @@ def fig_eks():
         align="center", fs=FS - 1)
 
     box(ax, 520, 340, 400, 360, OLIVE, [], ls="--", lw=1.6)
-    ax.text(720, 365, "Namespace: 팀 B", color=OLIVE, fontsize=FS,
+    ax.text(720, 365, "Namespace: 프로젝트 B", color=OLIVE, fontsize=FS,
             ha="center", va="center", fontweight="bold")
     box(ax, 560, 400, 320, 80, OLIVE, ["Code Server Pod"], align="center",
         fs=FS - 1)
