@@ -52,6 +52,10 @@ MWAA는 운영 부담은 줄여주지만, 앞서 말씀드린 Airflow의 구조�
 
 <!-- 핵심 2. 기존 운영 자산 레버리징 -->
 
+Dagster를 저희 환경에 올리면서 가장 마음에 들었던 점은, 플랫폼의 모든 구성 요소가 EKS 위의 Pod로 동작한다는 거예요. 실행 구조가 전부 Pod라는 것이 어떤 의미인지, 그리고 그 덕분에 무엇을 아낄 수 있었는지 차례로 소개할게요.
+
+### Run과 Step까지 전부 Pod로 실행돼요
+
 {{< figure caption="(그림) 상시로 동작하는 Control Plane, Code Server Pod와 Run마다 생성되는 Run Pod" src="images/dagster-all-pods.png" width="950px" >}}
 
 위 그림처럼 Dagster의 Control Plane, Code Server, 그리고 실제 파이프라인 실행까지 전부 EKS 위의 Pod로 동작해요. Dagster에서는 파이프라인의 1회 실행을 Run이라고 부르는데, Airflow의 DAG Run에 해당하는 개념이에요. 이 Run도 실행될 때마다 Kubernetes Job Pod로 만들어졌다가 끝나면 사라져요.
@@ -60,7 +64,9 @@ MWAA는 운영 부담은 줄여주지만, 앞서 말씀드린 Airflow의 구조�
 
 Run 안을 들여다보면, 데이터를 처리하는 개별 작업(Op)과 그 결과물(Asset)을 만드는 단계인 Step들로 이루어져 있어요(Airflow의 Task에 해당해요). 이 Step들을 어떻게 실행할지는 위 그림처럼 Executor 설정으로 선택할 수 있는데, Multiprocess Executor를 선택하면 하나의 Run Pod 안에서 Step들을 프로세스로 병렬 실행하고, K8s Job Executor를 선택하면 Step마다 별도의 Pod를 만들어 실행해요. 어느 쪽이든 상시로 떠 있는 것은 Control Plane과 팀별 Code Server뿐이고, 실제 연산은 전부 필요한 순간에만 생겼다 사라지는 Pod인 거예요.
 
-덕분에 저희가 이미 가지고 있던 운영 자산을 그대로 레버리징할 수 있었어요. 앞서 소개한 것처럼 당근 대부분의 워크로드는 Kontrol을 통해 워크로드 권한과 비용을 관리하고 있는데, Dagster도 EKS에서 Pod로 동작하기 때문에 이 체계를 그대로 적용할 수 있었고, 덕분에 데이터 파이프라인 플랫폼용 권한, 비용 체계를 따로 만들지 않았어요.
+### 기존 운영 자산을 그대로 레버리징했어요
+
+모든 것이 Pod로 동작하는 덕분에, 저희가 이미 가지고 있던 운영 자산을 그대로 레버리징할 수 있었어요. 앞서 소개한 것처럼 당근 대부분의 워크로드는 Kontrol을 통해 워크로드 권한과 비용을 관리하고 있는데, Dagster도 EKS에서 Pod로 동작하기 때문에 이 체계를 그대로 적용할 수 있었고, 덕분에 데이터 파이프라인 플랫폼용 권한, 비용 체계를 따로 만들지 않았어요.
 
 Kontrol의 기능이 발전하면 Dagster 플랫폼도 함께 좋아지는 구조가 된 거예요. 모니터링도 마찬가지로, 모든 것이 Pod라서 기존 Prometheus, Loki 기반 모니터링에 자연스럽게 편입됐어요. <!-- TODO: Kontrol 권한 모델과 Dagster(프로젝트/Code Server 단위)가 어떻게 매핑되는지 구체화 -->
 
