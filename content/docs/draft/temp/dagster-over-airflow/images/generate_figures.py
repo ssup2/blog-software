@@ -180,27 +180,35 @@ def fig_eks():
           loff=(150, 0))
 
     # external boxes
-    box(ax, 1020, 110, 280, 90, GRAY, ["Dagster DB", "(스케줄, Run 이력)"],
+    box(ax, 1020, 100, 280, 80, GRAY, ["Dagster DB", "(스케줄, Run 이력)"],
         align="center", fs=FS - 1)
-    arrow(ax, 920, 190, 1020, 160, GRAY, None, style="--")
+    arrow(ax, 920, 180, 1020, 140, GRAY, None, style="--")
 
-    box(ax, 1020, 260, 280, 140, NAVY, [
+    box(ax, 1020, 240, 280, 200, GRAY, [],
+        title="모니터링 (Prometheus, Loki)", ls="--", lw=1.6)
+    box(ax, 1040, 265, 240, 70, NAVY, [
+        "Control Plane, DB",
+        "별도 감시",
+    ], align="center", fs=FS - 2)
+    box(ax, 1040, 350, 240, 70, GRAY, [
+        "Run/Step Pod는 기존",
+        "Job 모니터링과 공통",
+    ], align="center", fs=FS - 2)
+    arrow(ax, 1040, 300, 960, 260, NAVY, None, style="--")
+    arrow(ax, 1270, 240, 1270, 185, NAVY, None, style="--")
+    arrow(ax, 1040, 385, 960, 530, GRAY, None, style="--")
+
+    box(ax, 1020, 490, 280, 140, NAVY, [
         "App 권한 관리",
         "(S3, Database, BigQuery)",
         "비용 관리",
     ], title="Kontrol (사내 IDP)", align="center", fs=FS - 1)
-    arrow(ax, 1020, 330, 960, 330, NAVY, None)
+    arrow(ax, 1020, 560, 960, 560, NAVY, None)
 
-    box(ax, 1020, 460, 280, 80, NAVY, [
+    box(ax, 1020, 670, 280, 70, NAVY, [
         "Code Server GitOps 배포",
     ], title="ArgoCD", align="center", fs=FS - 1)
-    arrow(ax, 1020, 500, 960, 500, NAVY, None)
-
-    box(ax, 1020, 600, 280, 110, GRAY, [
-        "Prometheus, Loki",
-        "(모든 Pod 공통)",
-    ], title="모니터링", align="center", fs=FS - 1)
-    arrow(ax, 1020, 655, 960, 655, GRAY, None, style="--")
+    arrow(ax, 1020, 705, 960, 705, NAVY, None)
 
     save(fig, "eks-architecture.png")
 

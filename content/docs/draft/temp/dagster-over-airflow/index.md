@@ -15,7 +15,7 @@ draft: true
 
 ## 왜 Airflow가 아니었을까요?
 
-검토는 Airflow를 우선순위에 두고 시작했어요. 데이터 파이프라인 분야에서 사실상 표준이라 레퍼런스도, 경험자도 가장 많으니까요. 솔직히 처음부터 플랫폼에 바라는 기준이 명확하게 정리되어 있던 것은 아니었고, 이때는 운영 편의성보다 "가장 많이 쓰는 도구"에 더 무게를 두고 있었어요.
+앞서 말씀드린 것처럼 검토는 Airflow를 우선순위에 두고 시작했어요. 레퍼런스도, 경험자도 가장 많은 도구니까요. 솔직히 처음부터 플랫폼에 바라는 기준이 명확하게 정리되어 있던 것은 아니었고, 이때는 운영 편의성보다 "가장 많이 쓰는 도구"에 더 무게를 두고 있었어요.
 
 선택지는 두 가지였는데요. EKS 위에 직접 올리는 Airflow on EKS와, AWS의 매니지드 서비스인 MWAA였어요. 그런데 검토하면서 사례를 찾아볼수록, 하나의 Airflow를 여러 팀이 함께 쓰는 Multi-tenant 환경에서는 운영 어려움이 많다는 것을 알게 됐어요.
 
@@ -72,8 +72,6 @@ Kontrol의 기능이 발전하면 Dagster 플랫폼도 함께 좋아지는 구�
 
 같은 플랫폼을 Airflow로 만들었다면 모습이 꽤 달랐을 거예요. Airflow에서 흔히 쓰는 Celery 기반 구성은 상시로 떠 있는 Worker 풀에서 Task를 실행하기 때문에, Worker 풀의 용량 산정과 관리가 운영자의 몫이고, 파이프라인이 돌지 않는 시간에도 Worker 비용이 나가고, 한 팀의 무거운 Task가 다른 팀의 Task와 리소스를 경합해요.
 
-Airflow도 KubernetesExecutor를 이용하면 Task를 Pod로 띄울 수는 있지만, 이 경우에도 Scheduler가 모든 팀의 DAG 코드를 파싱하는 구조는 그대로예요.
-
 정리하면, Dagster가 절대적으로 Airflow보다 운영하기 쉽다기보다는, **Kontrol과 EKS 위라는 저희 환경에서는 Dagster가 운영에 가장 유리한 선택**이었어요. 저희가 가진 자산과 Dagster의 구조가 잘 맞물렸던 거예요.
 
 ## 사용하는 팀 입장에서는 어땠을까요?
@@ -122,13 +120,15 @@ load_from:
 
 Control Plane에는 위와 같이 workspace.yaml에 각 프로젝트 Namespace에 있는 Code Server의 Service 주소를 등록하면 돼요. 이런 Namespace 분리 구성은 Dagster 공식 문서에서 다루지 않아서, 직접 테스트하며 알아낸 방식이에요.
 
+Run 실행 방식은 두 가지 조합만 지원하고 있어요. Dagster에서는 Run을 어디서 어떻게 실행할지를 Run Launcher가 결정하고, Run 안의 Step을 어떻게 실행할지를 Executor가 결정해요. 저희는 Run Launcher로는 Run을 Kubernetes Job으로 만들어 실행하는 K8s Run Launcher 하나만 두고, Executor만 앞서 소개한 Multiprocess Executor와 K8s Job Executor 중에서 선택하도록 했어요.
+
+Dagster에는 Step 실행을 Celery Queue를 거쳐 처리하는 Celery K8s Run Launcher도 있지만, Celery와 Message Queue까지 운영 대상에 추가하고 싶지 않아서 지원하지 않기로 했어요. Celery가 없어도 병렬성은 Dagster의 Pool 기능으로 제어할 수 있거든요. Op/Asset에 Pool이라는 이름표를 붙이고 Pool마다 동시 실행 개수를 정해두면, 같은 Pool에 속한 작업들은 그 개수를 넘지 않는 범위에서만 동시에 실행돼요.
+
 권한 관리도 Namespace를 그대로 따라가요. Kontrol IAM Policy로 Code Server에 S3, BigQuery 같은 데이터 소스 접근 권한을 부여하면, 같은 Namespace에서 실행되는 Run Pod와 Step Pod가 그 권한을 그대로 상속받거든요.
 
 스케줄 상태와 Run 이력 같은 플랫폼 메타데이터는 클러스터 밖의 Aurora PostgreSQL에 저장하고 있어요. 여기에 Code Server의 배포를 담당하는 ArgoCD와, 모든 Pod를 공통으로 수집하는 Prometheus, Loki 모니터링까지 더하면 플랫폼을 둘러싼 운영 구성이 완성돼요. <!-- TODO: helm 차트 구성 방식, workspace.yaml/code location 등록 흐름 -->
 
-Run 실행 방식은 두 가지 조합만 지원하고 있어요. Dagster에서는 Run을 어디서 어떻게 실행할지를 Run Launcher가 결정하고, Run 안의 Step을 어떻게 실행할지를 Executor가 결정해요. 저희는 Run Launcher로는 Run을 Kubernetes Job으로 만들어 실행하는 K8s Run Launcher 하나만 두고, Executor만 앞서 소개한 Multiprocess Executor와 K8s Job Executor 중에서 선택하도록 했어요.
-
-Dagster에는 Step 실행을 Celery Queue를 거쳐 처리하는 Celery K8s Run Launcher도 있지만, Celery와 Message Queue까지 운영 대상에 추가하고 싶지 않아서 지원하지 않기로 했어요. 지원하는 실행 방식을 좁게 유지하는 것도 적은 인원으로 플랫폼을 운영하기 위한 선택이에요.
+이 중 모니터링은 대상을 두 층으로 나눠서 보고 있어요. Run Pod와 Step Pod는 생겼다 사라지는 평범한 Kubernetes Job이라, 기존의 Job 워크로드 모니터링 방식과 크게 다르지 않았어요. 반면 Control Plane의 Webserver, Daemon과 Dagster DB는 문제가 생기면 모든 프로젝트의 스케줄과 Run이 함께 멈추기 때문에, 별도의 모니터링 대상으로 관리해요.
 
 ## Dagster Multi-tenant 기능의 한계
 
@@ -167,7 +167,7 @@ Asset의 이름 충돌도 조심해야 해요. 앞서 소개한 것처럼 Asset�
 
 현재 Dagster 기반의 데이터 파이프라인 플랫폼에는 여러 팀의 파이프라인이 9개의 Code Server로 올라와 있고, Alpha와 Prod 환경에서 하루 약 2,000개의 Run이 실행되고 있어요. 저희 파트도 직접 사용자로서 파이프라인 하나를 올려 운영하고 있고요.
 
-Dagster의 Control Plane과 Code Server 분리 구조 덕분에 팀이 늘어나도 운영 부담이 팀 수만큼 늘어나지 않았고, EKS와 Kontrol 위에 올린 덕분에 플랫폼을 처음부터 끝까지 새로 만들지 않고도 여기까지 올 수 있었어요. <!-- TODO: 가장 크게 체감한 이점 한 가지로 다듬기 -->
+Dagster의 Control Plane과 Code Server 분리 구조 덕분에 프로젝트가 1개에서 9개로 늘어나는 동안에도 플랫폼을 운영하는 방식은 달라진 게 없었어요. 새 프로젝트 온보딩에 필요한 SRE팀의 작업도 Code Server 등록과 배포 파이프라인 구축뿐이라 반나절이면 끝나고요. 모니터링도 Dagster Control Plane만 따로 잘 지켜보면 Run 실행은 기존 Kubernetes Job 워크로드 모니터링과 함께 볼 수 있어서, 프로젝트가 늘어도 모니터링 부담이 크게 늘지 않았어요. <!-- TODO: 온보딩 소요(반나절), 프로젝트 1→9 동안 운영 방식 불변 — 사실관계 확인 -->
 
 <!-- 참고용 원본 목록 (공개 시 비공개 유지):
 ads-data-dagster (Ads/데이터플랫폼), local-business-place-dagster (Local Business/Place),
@@ -177,4 +177,4 @@ event-store-dagster (SRE/Cluster), search-index-pipeline-dagster (Search Platfor
 
 한 가지 지켜보고 있는 변화도 있어요. 2026년 7월에 Prefect가 Dagster Labs를 인수했는데, Dagster는 이름과 오픈소스 라이선스를 유지하고 독립된 제품으로 계속 지원된다고 발표했지만, Dagster 오픈소스가 지금 같은 속도로 발전할지는 지켜봐야 할 부분이에요. 다행히 아직까지는 릴리스와 커뮤니티 활동 모두 문제없이 이어지고 있고, 필요한 기능을 upstream에 직접 기여하며 운영해온 만큼 오픈소스라는 사실 자체가 플랫폼의 연속성을 지켜줄 대비책이 된다고 생각해요.
 
-이번 글이 데이터 파이프라인 플랫폼을 고민하고 계신 분들께 조금이나마 도움이 되었으면 해요. 긴 글 읽어주셔서 감사해요.
+지금까지 당근이 Airflow가 아니라 Dagster를 선택한 이유와, Dagster 위에 데이터 파이프라인 플랫폼을 만들어 운영하는 방식을 소개했어요. 데이터 파이프라인 플랫폼을 고민하고 계신 분들께 조금이나마 도움이 되었으면 해요. 긴 글 읽어주셔서 감사해요.
