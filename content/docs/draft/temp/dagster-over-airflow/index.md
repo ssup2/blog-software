@@ -65,7 +65,7 @@ Dagster를 저희 환경에 올리면서 가장 마음에 들었던 점은, 플�
 
 위 그림처럼 Dagster의 Control Plane, Code Server, 그리고 실제 파이프라인 실행까지 전부 K8s 위의 Pod로 동작해요. Dagster에서는 파이프라인의 1회 실행을 Run이라고 부르는데, Airflow의 DAG Run에 해당하는 개념이에요. 이 Run도 실행될 때마다 Kubernetes Job Pod로 만들어졌다가 끝나면 사라져요.
 
-Run 안을 들여다보면, 데이터를 처리하는 개별 작업(Op)과 그 결과물(Asset)을 만드는 단계인 Step들로 이루어져 있어요(Airflow의 Task에 해당해요). 이 Step들을 어떻게 실행할지는 위 그림처럼 Executor 설정으로 선택할 수 있는데, Multiprocess Executor를 선택하면 하나의 Run Pod 안에서 Step들을 프로세스로 병렬 실행하고, K8s Job Executor를 선택하면 Step마다 별도의 Pod를 만들어 실행해요.
+Run 안을 들여다보면, 데이터를 처리하는 개별 작업(Op)과 그 결과물(Asset)을 만드는 단계인 Step들로 이루어져 있어요. Step은 Airflow의 Task에 해당해요. 이 Step들을 어떻게 실행할지는 위 그림처럼 Executor 설정으로 선택할 수 있는데, Multiprocess Executor를 선택하면 하나의 Run Pod 안에서 Step들을 프로세스로 병렬 실행하고, K8s Job Executor를 선택하면 Step마다 별도의 Pod를 만들어 실행해요.
 
 어느 쪽이든 상시로 떠 있는 것은 Control Plane과 프로젝트별 Code Server뿐이고, 실제 연산은 전부 필요한 순간에만 생겼다 사라지는 Pod인 거예요.
 
