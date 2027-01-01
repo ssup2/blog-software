@@ -2,8 +2,8 @@
 """Generate draft figures for the Dagster-over-Airflow blog post.
 
 Style follows the blog's PowerPoint-drawn figures (white background, solid
-colored rectangle borders, colored labels, straight arrows). Korean labels
-use Apple SD Gothic Neo.
+colored rectangle borders, colored labels, straight arrows). Labels are
+short English keywords, not sentences.
 
 Usage: python3 generate_figures.py
 """
@@ -70,71 +70,81 @@ def save(fig, name):
 
 
 # ---------------------------------------------------------------- Figure 1
-# Airflow multi-tenant dilemma: shared runtime on the left, one Airflow per
-# team on the right.
+# Airflow multi-tenant dilemma: shared Python environment on the left, one
+# Airflow per team on the right.
 def fig_airflow():
     fig, ax = new_fig(1240, 600)
 
-    # left: shared runtime
-    box(ax, 50, 90, 500, 420, NAVY, [], title="하나의 Airflow를 여러 팀이 공유")
-    ax.text(300, 125, "Airflow (Scheduler, Worker)", color=NAVY, fontsize=FS,
-            ha="center", va="center")
-    box(ax, 80, 160, 440, 250, GRAY, [], ls="--", lw=1.6)
-    ax.text(300, 185, "하나의 Python 런타임 (DAG 코드 직접 import)",
+    # left: shared python environment
+    box(ax, 50, 90, 500, 420, NAVY, [], title="Shared Airflow")
+    box(ax, 90, 125, 180, 60, NAVY, ["Scheduler"], align="center",
+        fs=FS - 1)
+    box(ax, 330, 125, 180, 60, NAVY, ["Worker"], align="center", fs=FS - 1)
+
+    box(ax, 80, 255, 440, 165, GRAY, [], ls="--", lw=1.6)
+    ax.text(300, 280, "Single Python Environment (one requirements.txt)",
             color=GRAY, fontsize=FS - 1, ha="center", va="center")
-    box(ax, 100, 220, 120, 110, OLIVE, ["팀 A DAG", "의존성 A"],
+    box(ax, 100, 305, 120, 90, OLIVE, ["Project A DAG", "Deps A"],
         align="center", fs=FS - 1)
-    box(ax, 240, 220, 120, 110, OLIVE, ["팀 B DAG", "의존성 B"],
+    box(ax, 240, 305, 120, 90, OLIVE, ["Project B DAG", "Deps B"],
         align="center", fs=FS - 1)
-    box(ax, 380, 220, 120, 110, OLIVE, ["팀 C DAG", "의존성 C"],
+    box(ax, 380, 305, 120, 90, OLIVE, ["Project C DAG", "Deps C"],
         align="center", fs=FS - 1)
-    ax.text(300, 370, "팀 A의 패키지 업그레이드가", color=RED, fontsize=FS,
+
+    arrow(ax, 180, 185, 180, 255, NAVY, None)
+    arrow(ax, 420, 185, 420, 255, NAVY, None)
+    ax.text(300, 220, "direct DAG Import", color=NAVY, fontsize=FS - 1,
             ha="center", va="center")
-    ax.text(300, 392, "팀 B, C 파이프라인을 깨뜨릴 수 있음", color=RED,
+
+    ax.text(300, 448, "Dependency Conflicts between Projects", color=RED,
             fontsize=FS, ha="center", va="center")
-    ax.text(300, 460, "격리 없음", color=RED, fontsize=FS + 1, ha="center",
+    ax.text(300, 483, "No Isolation", color=RED, fontsize=FS + 1, ha="center",
             va="center", fontweight="bold")
 
-    # right: one airflow per team
-    box(ax, 680, 90, 500, 420, NAVY, [], title="팀마다 Airflow를 분리")
+    # right: one airflow per project
+    box(ax, 680, 90, 500, 420, NAVY, [], title="Airflow per Project")
     box(ax, 710, 130, 440, 90, OLIVE, [
-        "Airflow (팀 A) — Scheduler, Worker, DB"], align="center", fs=FS - 1)
+        "Airflow (Project A) — Scheduler, Worker, DB"], align="center",
+        fs=FS - 1)
     box(ax, 710, 240, 440, 90, OLIVE, [
-        "Airflow (팀 B) — Scheduler, Worker, DB"], align="center", fs=FS - 1)
+        "Airflow (Project B) — Scheduler, Worker, DB"], align="center",
+        fs=FS - 1)
     box(ax, 710, 350, 440, 90, OLIVE, [
-        "Airflow (팀 C) — Scheduler, Worker, DB"], align="center", fs=FS - 1)
-    ax.text(930, 475, "운영해야 하는 Airflow가 팀 수만큼 증가", color=RED,
+        "Airflow (Project C) — Scheduler, Worker, DB"], align="center",
+        fs=FS - 1)
+    ax.text(930, 475, "N Projects = N Airflows to Operate", color=RED,
             fontsize=FS + 1, ha="center", va="center", fontweight="bold")
 
     save(fig, "airflow-multi-tenant.png")
 
 
 # ---------------------------------------------------------------- Figure 2
-# Dagster: control plane and per-team code servers, gRPC only.
+# Dagster: control plane and per-project code servers, gRPC only.
 def fig_dagster():
     fig, ax = new_fig(1240, 560)
 
     box(ax, 60, 140, 320, 280, NAVY, [
-        "Webserver (UI)",
-        "Daemon (스케줄링)",
-        "팀 코드를 import하지 않음",
+        "Webserver (UI, API)",
+        "Daemon (Scheduling)",
+        "No Project Code Import",
     ], title="Dagster Control Plane", align="center")
 
     box(ax, 700, 80, 460, 110, OLIVE, [
-        "팀 A Code Server — 자체 이미지, 자체 의존성",
+        "Project A Code Server — own Image, own Deps",
     ], align="center", fs=FS - 1)
     box(ax, 700, 230, 460, 110, OLIVE, [
-        "팀 B Code Server — 자체 이미지, 자체 의존성",
+        "Project B Code Server — own Image, own Deps",
     ], align="center", fs=FS - 1)
     box(ax, 700, 380, 460, 110, OLIVE, [
-        "팀 C Code Server — 자체 이미지, 자체 의존성",
+        "Project C Code Server — own Image, own Deps",
     ], align="center", fs=FS - 1)
 
     arrow(ax, 380, 200, 700, 135, NAVY, None)
-    arrow(ax, 380, 280, 700, 285, NAVY, "gRPC로만 통신", loff=(0, -18))
+    arrow(ax, 380, 280, 700, 285, NAVY, "gRPC only", loff=(0, -18))
     arrow(ax, 380, 360, 700, 435, NAVY, None)
 
-    ax.text(620, 530, "팀별 의존성, Dagster 버전, 배포가 서로 독립",
+    ax.text(620, 530, "Independent Deps, Dagster Versions, Deploys"
+                      " per Project",
             color=GRAY, fontsize=FS + 1, ha="center", va="center",
             fontweight="bold")
 
@@ -159,19 +169,19 @@ def fig_eks():
 
     # team namespaces
     box(ax, 80, 340, 400, 360, OLIVE, [], ls="--", lw=1.6)
-    ax.text(280, 365, "Namespace: 프로젝트 A", color=OLIVE, fontsize=FS,
+    ax.text(280, 365, "Namespace: Project A", color=OLIVE, fontsize=FS,
             ha="center", va="center", fontweight="bold")
     box(ax, 120, 400, 320, 80, OLIVE, ["Code Server Pod"], align="center",
         fs=FS - 1)
-    box(ax, 120, 530, 320, 120, OLIVE, ["Run Job Pod", "(Run마다 생성, 종료)"],
+    box(ax, 120, 530, 320, 120, OLIVE, ["Run Job Pod", "(per Run, ephemeral)"],
         align="center", fs=FS - 1)
 
     box(ax, 520, 340, 400, 360, OLIVE, [], ls="--", lw=1.6)
-    ax.text(720, 365, "Namespace: 프로젝트 B", color=OLIVE, fontsize=FS,
+    ax.text(720, 365, "Namespace: Project B", color=OLIVE, fontsize=FS,
             ha="center", va="center", fontweight="bold")
     box(ax, 560, 400, 320, 80, OLIVE, ["Code Server Pod"], align="center",
         fs=FS - 1)
-    box(ax, 560, 530, 320, 120, OLIVE, ["Run Job Pod", "(Run마다 생성, 종료)"],
+    box(ax, 560, 530, 320, 120, OLIVE, ["Run Job Pod", "(per Run, ephemeral)"],
         align="center", fs=FS - 1)
 
     arrow(ax, 280, 280, 280, 400, NAVY, "gRPC", lpos=0.4, loff=(32, 0))
@@ -180,33 +190,34 @@ def fig_eks():
           loff=(150, 0))
 
     # external boxes
-    box(ax, 1020, 100, 280, 80, GRAY, ["Dagster DB", "(스케줄, Run 이력)"],
+    box(ax, 1020, 100, 280, 80, GRAY, ["Dagster DB",
+                                       "(Schedules, Run History)"],
         align="center", fs=FS - 1)
     arrow(ax, 920, 180, 1020, 140, GRAY, None, style="--")
 
     box(ax, 1020, 240, 280, 200, GRAY, [],
-        title="모니터링 (Prometheus, Loki)", ls="--", lw=1.6)
+        title="Monitoring (Prometheus, Loki)", ls="--", lw=1.6)
     box(ax, 1040, 265, 240, 70, NAVY, [
-        "Control Plane, DB",
-        "별도 감시",
+        "Control Plane, DB:",
+        "dedicated Monitoring",
     ], align="center", fs=FS - 2)
     box(ax, 1040, 350, 240, 70, GRAY, [
-        "Run/Step Pod는 기존",
-        "Job 모니터링과 공통",
+        "Run/Step Pods:",
+        "shared Job Monitoring",
     ], align="center", fs=FS - 2)
     arrow(ax, 1040, 300, 960, 260, NAVY, None, style="--")
     arrow(ax, 1270, 240, 1270, 185, NAVY, None, style="--")
     arrow(ax, 1040, 385, 960, 530, GRAY, None, style="--")
 
     box(ax, 1020, 490, 280, 140, NAVY, [
-        "App 권한 관리",
+        "App Permissions",
         "(S3, Database, BigQuery)",
-        "비용 관리",
-    ], title="Kontrol (사내 IDP)", align="center", fs=FS - 1)
+        "Cost Management",
+    ], title="Kontrol (Internal IDP)", align="center", fs=FS - 1)
     arrow(ax, 1020, 560, 960, 560, NAVY, None)
 
     box(ax, 1020, 670, 280, 70, NAVY, [
-        "Code Server GitOps 배포",
+        "Code Server GitOps Deploy",
     ], title="ArgoCD", align="center", fs=FS - 1)
     arrow(ax, 1020, 705, 960, 705, NAVY, None)
 
@@ -214,83 +225,70 @@ def fig_eks():
 
 
 # ---------------------------------------------------------------- Figure 4
-# Everything is a pod: control plane -> code server -> run pod -> step pods.
-def fig_all_pods():
-    fig, ax = new_fig(1240, 660)
+# Everything is a pod: always-on control plane + code server on top, per-run
+# pods below split by executor choice.
+def fig_pods_executors():
+    fig, ax = new_fig(1240, 950)
 
-    box(ax, 40, 70, 1160, 500, GRAY, [], title="EKS Cluster", ls="--", lw=1.6)
+    box(ax, 40, 60, 1160, 790, GRAY, [], title="K8s Cluster", ls="--", lw=1.6)
 
-    box(ax, 390, 120, 460, 110, NAVY, [
-        "Webserver Pod, Daemon Pod",
-    ], title="Control Plane", align="center")
+    box(ax, 390, 110, 460, 100, NAVY, [
+        "Webserver Pod, Daemon Pod (always-on)",
+    ], title="Control Plane", align="center", fs=FS - 1)
 
-    box(ax, 150, 360, 380, 170, OLIVE, [
-        "팀별 Pod (상시 동작)",
-        "파이프라인 코드 보유",
-    ], title="Code Server Pod", align="center")
+    box(ax, 80, 300, 300, 140, OLIVE, [
+        "per-Project Pod (always-on)",
+        "Pipeline Code",
+    ], title="Code Server Pod", align="center", fs=FS - 1)
 
-    box(ax, 710, 360, 380, 170, OLIVE, [
-        "Run마다 생성됐다가",
-        "끝나면 사라짐",
-    ], title="Run Pod (K8s Job)", align="center")
+    arrow(ax, 450, 210, 300, 300, NAVY, "gRPC", lpos=0.5, loff=(40, 0))
 
-    arrow(ax, 450, 230, 250, 360, NAVY, "gRPC", lpos=0.5, loff=(-45, 0))
-    arrow(ax, 790, 230, 990, 360, NAVY, "Run = K8s Job", lpos=0.5,
-          loff=(115, 0))
+    # run launch arrows into the two executor panels
+    arrow(ax, 540, 210, 470, 515, NAVY, None)
+    arrow(ax, 700, 210, 770, 515, NAVY, None)
+    ax.text(620, 370, "Run = K8s Job\n(per Run, ephemeral)", color=NAVY,
+            fontsize=FS, ha="center", va="center")
 
-    ax.text(620, 615, "상시로 떠 있는 것은 Control Plane과 Code Server뿐 —"
-                      " 실제 연산은 필요한 순간에만 생기는 Pod",
-            color=GRAY, fontsize=FS + 1, ha="center", va="center",
-            fontweight="bold")
-
-    save(fig, "dagster-all-pods.png")
-
-
-# ---------------------------------------------------------------- Figure 5
-# Executor choice: steps as processes in one run pod vs one pod per step.
-def fig_executors():
-    fig, ax = new_fig(1240, 600)
-
-    # left: multiprocess executor
-    box(ax, 50, 90, 520, 400, NAVY, [], title="Multiprocess Executor")
-    box(ax, 80, 130, 460, 280, OLIVE, [], ls="-")
-    ax.text(310, 160, "Run Pod (K8s Job)", color=OLIVE, fontsize=FS,
+    # left panel: multiprocess executor
+    box(ax, 80, 520, 520, 300, NAVY, [], title="Multiprocess Executor")
+    box(ax, 110, 555, 460, 190, OLIVE, [], ls="-")
+    ax.text(340, 582, "Run Pod (K8s Job)", color=OLIVE, fontsize=FS,
             ha="center", va="center", fontweight="bold")
-    box(ax, 110, 200, 120, 170, GRAY, ["Step", "프로세스"], align="center",
+    box(ax, 135, 612, 120, 105, GRAY, ["Step", "Process"], align="center",
         fs=FS - 1)
-    box(ax, 250, 200, 120, 170, GRAY, ["Step", "프로세스"], align="center",
+    box(ax, 275, 612, 120, 105, GRAY, ["Step", "Process"], align="center",
         fs=FS - 1)
-    box(ax, 390, 200, 120, 170, GRAY, ["Step", "프로세스"], align="center",
+    box(ax, 415, 612, 120, 105, GRAY, ["Step", "Process"], align="center",
         fs=FS - 1)
-    ax.text(310, 450, "하나의 Run Pod 안에서 프로세스로 병렬 실행",
+    ax.text(340, 785, "Steps as parallel Processes in one Run Pod",
             color=NAVY, fontsize=FS, ha="center", va="center")
 
-    # right: k8s job executor
-    box(ax, 670, 90, 520, 400, NAVY, [], title="K8s Job Executor")
-    box(ax, 790, 130, 280, 70, OLIVE, ["Run Pod (K8s Job)"], align="center",
+    # right panel: k8s job executor
+    box(ax, 640, 520, 520, 300, NAVY, [], title="K8s Job Executor")
+    box(ax, 760, 550, 280, 60, OLIVE, ["Run Pod (K8s Job)"], align="center",
         fs=FS - 1)
-    box(ax, 700, 290, 140, 120, OLIVE, ["Step Pod", "(K8s Job)"],
+    box(ax, 670, 650, 140, 105, OLIVE, ["Step Pod", "(K8s Job)"],
         align="center", fs=FS - 1)
-    box(ax, 860, 290, 140, 120, OLIVE, ["Step Pod", "(K8s Job)"],
+    box(ax, 830, 650, 140, 105, OLIVE, ["Step Pod", "(K8s Job)"],
         align="center", fs=FS - 1)
-    box(ax, 1020, 290, 140, 120, OLIVE, ["Step Pod", "(K8s Job)"],
+    box(ax, 990, 650, 140, 105, OLIVE, ["Step Pod", "(K8s Job)"],
         align="center", fs=FS - 1)
-    arrow(ax, 850, 200, 775, 290, OLIVE, None)
-    arrow(ax, 930, 200, 930, 290, OLIVE, None)
-    arrow(ax, 1010, 200, 1085, 290, OLIVE, None)
-    ax.text(930, 450, "Step마다 별도의 Pod를 생성해 실행",
+    arrow(ax, 830, 610, 750, 650, OLIVE, None)
+    arrow(ax, 900, 610, 900, 650, OLIVE, None)
+    arrow(ax, 970, 610, 1050, 650, OLIVE, None)
+    ax.text(900, 785, "One Pod per Step",
             color=NAVY, fontsize=FS, ha="center", va="center")
 
-    ax.text(620, 550, "두 방식 모두 Run이 끝나면 Pod도 함께 사라짐",
+    ax.text(620, 900, "Always-on: Control Plane, Code Server —"
+                      " Run, Step Pods: ephemeral",
             color=GRAY, fontsize=FS + 1, ha="center", va="center",
             fontweight="bold")
 
-    save(fig, "dagster-executors.png")
+    save(fig, "dagster-pods-executors.png")
 
 
 if __name__ == "__main__":
     fig_airflow()
     fig_dagster()
     fig_eks()
-    fig_all_pods()
-    fig_executors()
+    fig_pods_executors()

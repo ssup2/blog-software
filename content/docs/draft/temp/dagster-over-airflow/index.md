@@ -19,14 +19,14 @@ draft: true
 
 앞서 말씀드린 것처럼 검토는 Airflow를 우선순위에 두고 시작했어요. 레퍼런스도, 경험자도 가장 많은 도구니까요. 솔직히 처음부터 플랫폼에 바라는 기준이 명확하게 정리되어 있던 것은 아니었고, 이때는 운영 편의성보다 "가장 많이 쓰는 도구"에 더 무게를 두고 있었어요.
 
-선택지는 두 가지였는데요. EKS 위에 직접 올리는 Airflow on EKS와, AWS의 매니지드 서비스인 MWAA였어요. 그런데 검토하면서 사례를 찾아볼수록, 하나의 Airflow를 여러 팀이 함께 쓰는 Multi-tenant 환경에서는 운영 어려움이 많다는 것을 알게 됐어요.
+선택지는 두 가지였는데요. EKS 위에 직접 올리는 Airflow on EKS와, AWS의 매니지드 서비스인 MWAA였어요. 그런데 검토하면서 사례를 찾아볼수록, 하나의 Airflow를 여러 팀이 함께 쓰는 Multi-tenant 환경에서는 운영 어려움이 많다는 것을 알게 됐어요. 이 글에서는 파이프라인을 올리고 격리하는 단위를 프로젝트라고 부를게요. 보통 한 팀이 하나의 프로젝트를 운영하지만, 한 팀이 성격이 다른 여러 프로젝트를 운영하기도 하거든요.
 
-{{< figure caption="(그림) 여러 팀이 Airflow를 쓰는 두 가지 방법과 각각의 문제" src="images/airflow-multi-tenant.png" width="900px" >}}
+{{< figure caption="(그림) 여러 프로젝트가 Airflow를 쓰는 두 가지 방법과 각각의 문제" src="images/airflow-multi-tenant.png" width="900px" >}}
 <!-- 초안 그림: images/generate_figures.py로 생성. Medium 발행시 디자인 다듬기 -->
 
-위 그림처럼 여러 팀이 Airflow를 쓰는 방법은 두 가지인데, 어느 쪽도 저희 상황에 맞지 않았어요. Airflow는 Scheduler와 Worker가 DAG 코드를 직접 import하는 구조라서, 하나의 Airflow를 함께 쓰면 모든 팀의 코드와 Python 의존성이 하나의 런타임을 공유하게 돼요. 한 팀의 패키지 업그레이드가 다른 팀의 파이프라인을 깨뜨릴 수 있는 거예요. <!-- TODO: KubernetesPodOperator 등 우회책과 그 한계(결국 Operator 레벨 격리일 뿐, DAG 파싱은 공유) 한 문단 -->
+위 그림처럼 여러 프로젝트가 Airflow를 쓰는 방법은 두 가지인데, 어느 쪽도 저희 상황에 맞지 않았어요. Airflow는 DAG의 실행 시점을 결정하는 Scheduler와 Task를 실제로 실행하는 Worker가 DAG 코드를 직접 import하는 구조라서, 하나의 Airflow를 함께 쓰면 모든 프로젝트의 코드와 Python 의존성이 Scheduler와 Worker가 사용하는 하나의 Python 환경에 함께 설치돼요. 한 프로젝트의 패키지 업그레이드가 다른 프로젝트의 파이프라인을 깨뜨릴 수 있는 거예요. <!-- TODO: KubernetesPodOperator 등 우회책과 그 한계(결국 Operator 레벨 격리일 뿐, DAG 파싱은 공유) 한 문단 -->
 
-그렇다고 팀마다 Airflow를 따로 띄우면 격리는 되지만, 운영해야 하는 Airflow가 팀 수만큼 늘어나요. 적은 인원으로 여러 팀의 파이프라인을 받치려는 저희에게는 맞지 않는 선택지였어요.
+그렇다고 프로젝트마다 Airflow를 따로 띄우면 격리는 되지만, 운영해야 하는 Airflow가 프로젝트 수만큼 늘어나요. 적은 인원으로 여러 팀의 파이프라인을 받치려는 저희에게는 맞지 않는 선택지였어요.
 
 MWAA는 운영 부담은 줄여주지만, 앞서 말씀드린 Airflow의 구조적인 한계는 그대로 남아요. 여기에 DAG 코드를 S3 버킷에 업로드해서 배포하는 방식이라 코드와 배포 형상을 모두 Git으로 관리하는 GitOps 흐름을 만들 수 없었고, 비용도 비싼 편이었어요.
 
@@ -34,9 +34,9 @@ MWAA는 운영 부담은 줄여주지만, 앞서 말씀드린 Airflow의 구조�
 
 이 과정을 거치면서 저희가 플랫폼에 바라는 것도 명확해졌는데요.
 
-- 여러 팀이 하나의 플랫폼을 함께 쓰되, 팀 사이의 격리(코드, 의존성, 권한)가 보장될 것
+- 여러 프로젝트가 하나의 플랫폼을 함께 쓰되, 프로젝트 사이의 격리(코드, 의존성, 권한)가 보장될 것
 - 이미 운영 중인 EKS와 Kontrol을 최대한 재사용할 것
-- 사용하는 팀이 늘어나도 운영 부담이 팀 수에 비례해 늘어나지 않을 것
+- 프로젝트가 늘어나도 운영 부담이 프로젝트 수에 비례해 늘어나지 않을 것
 
 이어지는 두 섹션에서 Dagster가 이 기준을 어떻게 만족하는지 하나씩 설명할게요.
 
@@ -44,27 +44,27 @@ MWAA는 운영 부담은 줄여주지만, 앞서 말씀드린 Airflow의 구조�
 
 <!-- 핵심 1. 이 글에서 가장 중요한 섹션 -->
 
-{{< figure caption="(그림) Dagster의 Control Plane과 팀별 Code Server 분리 구조" src="images/dagster-code-server.png" width="900px" >}}
+{{< figure caption="(그림) Dagster의 Control Plane과 프로젝트별 Code Server 분리 구조" src="images/dagster-code-server.png" width="900px" >}}
 
-위 그림처럼 Dagster는 Web UI를 제공하는 Webserver와 스케줄링을 담당하는 Daemon으로 이루어진 Control Plane과, 각 팀의 파이프라인 코드를 담는 Code Server가 완전히 분리된 프로세스로 동작하고, 둘은 gRPC로만 통신해요. 덕분에 팀별 Code Server는 서로 다른 Python 패키지와 의존성을 가질 수 있고, 한 팀이 올린 패키지가 다른 팀과 Control Plane에는 아무 영향을 주지 않아요. 참고로 Dagster 공식 문서에서는 Code Server가 담고 있는 코드 묶음을 Code Location이라고 부르는데, 이 글에서는 구분 없이 Code Server로 통일해서 쓸게요.
+위 그림처럼 Dagster는 Web UI와 API를 제공하는 Webserver와 스케줄링을 담당하는 Daemon으로 이루어진 Control Plane과, 각 프로젝트의 파이프라인 코드를 담는 Code Server가 완전히 분리된 프로세스로 동작하고, 둘은 gRPC로만 통신해요. 덕분에 프로젝트별 Code Server는 서로 다른 Python 패키지와 의존성을 가질 수 있고, 한 프로젝트가 올린 패키지가 다른 프로젝트와 Control Plane에는 아무 영향을 주지 않아요. 참고로 Dagster 공식 문서에서는 Code Server가 담고 있는 코드 묶음을 Code Location이라고 부르는데, 이 글에서는 구분 없이 Code Server로 통일해서 쓸게요.
 
-버전도 마찬가지예요. Code Server와 Control Plane은 Dagster 버전을 서로 다르게 가져갈 수 있어요. gRPC 인터페이스의 하위 호환이 보장되는 것은 아니지만, 일반적으로 인터페이스가 잘 바뀌지 않아서 실제 운영에서 문제가 되지 않았어요. <!-- TODO: 운영 중 경험한 버전 조합 예시 --> Control Plane 업그레이드와 팀별 코드 배포가 서로를 막지 않는 것도 같은 이유예요. Airflow에서 가장 걱정했던 "모든 팀이 하나의 런타임을 공유하는 문제"가 Dagster에서는 구조적으로 존재하지 않는 셈이에요.
+버전도 마찬가지예요. Code Server와 Control Plane은 Dagster 버전을 서로 다르게 가져갈 수 있어요. gRPC 인터페이스의 하위 호환이 보장되는 것은 아니지만, 일반적으로 인터페이스가 잘 바뀌지 않아서 실제 운영에서 문제가 되지 않았어요. <!-- TODO: 운영 중 경험한 버전 조합 예시 --> Control Plane 업그레이드와 프로젝트별 코드 배포가 서로를 막지 않는 것도 같은 이유예요. Airflow에서 가장 걱정했던 "모든 프로젝트가 하나의 Python 환경을 공유하는 문제"가 Dagster에서는 구조적으로 존재하지 않는 셈이에요.
 
-## 모든 것이 EKS Pod로 동작해요
+## 모든 것이 K8s Pod로 동작해요
 
 <!-- 핵심 2. 기존 운영 기반 레버리징 -->
 
-Dagster를 저희 환경에 올리면서 가장 마음에 들었던 점은, 플랫폼의 모든 구성 요소가 EKS 위의 Pod로 동작한다는 거예요. 실행 구조가 전부 Pod라는 것이 어떤 의미인지, 그리고 그 덕분에 무엇을 아낄 수 있었는지 차례로 소개할게요.
+Dagster를 저희 환경에 올리면서 가장 마음에 들었던 점은, 플랫폼의 모든 구성 요소가 K8s 위의 Pod로 동작한다는 거예요. 실행 구조가 전부 Pod라는 것이 어떤 의미인지, 그리고 그 덕분에 무엇을 아낄 수 있었는지 차례로 소개할게요.
 
 ### Run과 Step까지 전부 Pod로 실행돼요
 
-{{< figure caption="(그림) 상시로 동작하는 Control Plane, Code Server Pod와 Run마다 생성되는 Run Pod" src="images/dagster-all-pods.png" width="950px" >}}
+{{< figure caption="(그림) 상시로 동작하는 Control Plane, Code Server Pod와 Run마다 생성되는 Run Pod, 그리고 Executor 선택에 따른 Step 실행 방식" src="images/dagster-pods-executors.png" width="950px" >}}
 
-위 그림처럼 Dagster의 Control Plane, Code Server, 그리고 실제 파이프라인 실행까지 전부 EKS 위의 Pod로 동작해요. Dagster에서는 파이프라인의 1회 실행을 Run이라고 부르는데, Airflow의 DAG Run에 해당하는 개념이에요. 이 Run도 실행될 때마다 Kubernetes Job Pod로 만들어졌다가 끝나면 사라져요.
+위 그림처럼 Dagster의 Control Plane, Code Server, 그리고 실제 파이프라인 실행까지 전부 K8s 위의 Pod로 동작해요. Dagster에서는 파이프라인의 1회 실행을 Run이라고 부르는데, Airflow의 DAG Run에 해당하는 개념이에요. 이 Run도 실행될 때마다 Kubernetes Job Pod로 만들어졌다가 끝나면 사라져요.
 
-{{< figure caption="(그림) Executor 선택에 따른 Step 실행 방식" src="images/dagster-executors.png" width="950px" >}}
+Run 안을 들여다보면, 데이터를 처리하는 개별 작업(Op)과 그 결과물(Asset)을 만드는 단계인 Step들로 이루어져 있어요(Airflow의 Task에 해당해요). 이 Step들을 어떻게 실행할지는 위 그림처럼 Executor 설정으로 선택할 수 있는데, Multiprocess Executor를 선택하면 하나의 Run Pod 안에서 Step들을 프로세스로 병렬 실행하고, K8s Job Executor를 선택하면 Step마다 별도의 Pod를 만들어 실행해요.
 
-Run 안을 들여다보면, 데이터를 처리하는 개별 작업(Op)과 그 결과물(Asset)을 만드는 단계인 Step들로 이루어져 있어요(Airflow의 Task에 해당해요). 이 Step들을 어떻게 실행할지는 위 그림처럼 Executor 설정으로 선택할 수 있는데, Multiprocess Executor를 선택하면 하나의 Run Pod 안에서 Step들을 프로세스로 병렬 실행하고, K8s Job Executor를 선택하면 Step마다 별도의 Pod를 만들어 실행해요. 어느 쪽이든 상시로 떠 있는 것은 Control Plane과 팀별 Code Server뿐이고, 실제 연산은 전부 필요한 순간에만 생겼다 사라지는 Pod인 거예요.
+어느 쪽이든 상시로 떠 있는 것은 Control Plane과 프로젝트별 Code Server뿐이고, 실제 연산은 전부 필요한 순간에만 생겼다 사라지는 Pod인 거예요.
 
 ### 기존 운영 기반을 그대로 레버리징했어요
 
@@ -78,13 +78,13 @@ Kontrol의 기능이 발전하면 Dagster 플랫폼도 함께 좋아지는 구�
 
 정리하면, Dagster가 절대적으로 Airflow보다 운영하기 쉽다기보다는, **Kontrol과 EKS 위라는 저희 환경에서는 Dagster가 운영에 가장 유리한 선택**이었어요. 저희가 가진 운영 기반과 Dagster의 구조가 잘 맞물렸던 거예요.
 
-## 사용하는 팀 입장에서는 어땠을까요?
+## 파이프라인을 만드는 팀 입장에서는 어땠을까요?
 
-운영 편의성을 보고 선택했지만, 파이프라인을 올리는 팀 입장에서도 이점이 있었어요. 먼저 배포가 익숙한 Git과 ArgoCD 기반 흐름이에요. 파이프라인 코드와 배포 형상이 모두 Git으로 관리되니, 코드를 push하면 빌드를 거쳐 ArgoCD 배포로 이어지는 흐름 그대로 파이프라인을 배포할 수 있고, 파이프라인이라고 특별한 배포 방법을 새로 배울 필요가 없어요.
+운영 편의성을 보고 선택했지만, 파이프라인을 만드는 팀 입장에서도 이점이 있었어요. 먼저 배포가 익숙한 Git과 ArgoCD 기반 흐름이에요. 파이프라인 코드와 배포 형상이 모두 Git으로 관리되니, 코드를 push하면 빌드를 거쳐 ArgoCD 배포로 이어지는 흐름 그대로 파이프라인을 배포할 수 있고, 파이프라인이라고 특별한 배포 방법을 새로 배울 필요가 없어요.
 
 로컬 개발 환경도 간단해요. Airflow는 로컬에서도 Scheduler, Webserver, 메타데이터 DB 같은 구성 요소를 함께 띄워야 해서 docker-compose 같은 별도 구성이 필요한 경우가 많은데, Dagster는 `dagster dev` 명령 하나로 Web UI까지 포함한 전체 환경을 로컬에 띄울 수 있어요. 운영 환경에 올라가는 것과 같은 코드를 로컬에서 그대로 실행하고 확인하며 빠르게 개발을 반복할 수 있어요. <!-- TODO: 사용 팀의 실제 피드백이 있으면 한 문장 인용 -->
 
-사실 사용하는 팀 관점에서 가장 우려했던 것은 러닝 커브였어요. Airflow는 사실상 표준이라 경험자도 많고 레퍼런스도 풍부한데, Dagster는 파이프라인을 바라보는 방식부터 달라요.
+사실 저희가 가장 우려했던 것은 파이프라인을 만드는 팀이 겪을 러닝 커브였어요. Airflow는 사실상 표준이라 경험자도 많고 레퍼런스도 풍부한데, Dagster는 파이프라인을 바라보는 방식부터 달라요.
 
 Airflow가 어떤 작업을 어떤 순서로 실행할지를 중심으로 파이프라인을 정의한다면, Dagster는 파이프라인이 만들어내는 테이블, 파일, 모델 같은 데이터, 즉 Asset을 중심으로 파이프라인을 정의하거든요. 대부분의 팀이 이 Asset 중심 개념부터 새로 배워야 하는 상황이었어요.
 
@@ -94,13 +94,11 @@ Airflow가 어떤 작업을 어떤 순서로 실행할지를 중심으로 파이
 
 {{< figure caption="(그림) EKS 위의 전체 아키텍처 — Namespace 분리와 Kontrol, ArgoCD, 모니터링 연동" src="images/eks-architecture.png" width="1000px" >}}
 
-위 그림은 저희 데이터 파이프라인 플랫폼의 전체 구성을 나타내고 있어요. EKS 클러스터 안에는 Dagster Control Plane과 프로젝트별 Code Server, 그리고 Run마다 생성되는 Pod들이 Namespace 단위로 나뉘어 배치되어 있고, 클러스터 밖에서는 Aurora PostgreSQL과 Kontrol, ArgoCD, 모니터링이 플랫폼을 받치고 있어요. 지금부터 이 구성을 Namespace 격리, Run 실행 방식, 운영 체계 순서로 하나씩 살펴볼게요.
+위 그림은 저희 데이터 파이프라인 플랫폼의 전체 구성을 나타내고 있어요. 당근은 AWS의 관리형 K8s 서비스인 EKS로 K8s 클러스터를 운영하고 있는데요. EKS 클러스터 안에는 Dagster Control Plane과 프로젝트별 Code Server, 그리고 Run마다 생성되는 Pod들이 Namespace 단위로 나뉘어 배치되어 있고, 클러스터 밖에서는 Aurora PostgreSQL과 Kontrol, ArgoCD, 모니터링이 플랫폼을 받치고 있어요. 지금부터 이 구성을 Namespace 격리, Run 실행 방식, 운영 체계 순서로 하나씩 살펴볼게요.
 
 ### Namespace로 프로젝트를 격리해요
 
 저희는 Dagster Control Plane과 각 Code Server를 서로 다른 Namespace에 배치했어요. Control Plane은 전용 Namespace에서 동작하고, Code Server는 프로젝트 단위로 만들어 프로젝트마다 Kontrol 프로젝트와 1:1로 대응하는 Namespace에 배치해요. Run Pod와 Step Pod도 각 프로젝트의 Namespace 안에서 실행되기 때문에, 리소스와 권한, 비용을 모두 Namespace 경계를 기준으로 프로젝트 단위로 격리하고 관리할 수 있어요.
-
-저희 플랫폼에서 Tenant, 즉 격리 단위가 팀이 아니라 프로젝트인 이유도 여기에 있어요. 보통은 한 팀이 하나의 프로젝트를 운영하지만, 한 팀이 성격이 다른 여러 프로젝트를 운영하기도 하거든요. Tenant를 프로젝트 단위로 두면 이런 경우에도 프로젝트끼리 서로 격리돼요.
 
 재미있는 점은, 이 구성을 위해 Namespace에 배치해야 하는 것은 Code Server뿐이라는 거예요. Code Server를 프로젝트 Namespace에 배포하고 Code Server의 설정을 Run이 상속받도록 하면, Run Pod가 Code Server와 같은 Namespace에 생성되고 Step Pod도 Run을 따라 같은 Namespace에 생성돼요. Run과 Step의 배치를 따로 설정할 필요 없이 Code Server의 위치만으로 프로젝트 단위 구성이 자연스럽게 완성되는 거예요.
 
@@ -132,7 +130,7 @@ Dagster에는 Step 실행을 Celery Queue를 거쳐 처리하는 Celery K8s Run 
 
 권한 관리도 Namespace를 그대로 따라가요. Kontrol IAM Policy로 Code Server에 S3, BigQuery 같은 데이터 소스 접근 권한을 부여하면, 같은 Namespace에서 실행되는 Run Pod와 Step Pod가 그 권한을 그대로 상속받거든요.
 
-스케줄 상태와 Run 이력 같은 플랫폼 메타데이터는 클러스터 밖의 Aurora PostgreSQL에 저장하고 있어요. 여기에 Code Server의 배포를 담당하는 ArgoCD와, 모든 Pod를 공통으로 수집하는 Prometheus, Loki 모니터링까지 더하면 플랫폼을 둘러싼 운영 구성이 완성돼요. <!-- TODO: helm 차트 구성 방식, workspace.yaml/code location 등록 흐름 -->
+스케줄 상태와 Run 이력 같은 플랫폼 메타데이터는 클러스터 밖의 Aurora PostgreSQL에 저장하고 있어요. 배포는 ArgoCD가 담당하는데, Dagster Control Plane은 Helm Chart로, 프로젝트별 Code Server는 Kubernetes Deployment로 정의해 둘 다 ArgoCD의 GitOps 흐름으로 배포해요. 여기에 모든 Pod를 공통으로 수집하는 Prometheus, Loki 모니터링까지 더하면 플랫폼을 둘러싼 운영 구성이 완성돼요. <!-- TODO: helm 차트 구성 방식, workspace.yaml/code location 등록 흐름 -->
 
 이 중 모니터링은 대상을 두 층으로 나눠서 보고 있어요. Run Pod와 Step Pod는 생겼다 사라지는 평범한 Kubernetes Job이라, 기존의 Job 워크로드 모니터링 방식과 크게 다르지 않았어요. 반면 Control Plane의 Webserver, Daemon과 Dagster DB는 문제가 생기면 모든 프로젝트의 스케줄과 Run이 함께 멈추기 때문에, 별도의 모니터링 대상으로 관리해요.
 
@@ -140,7 +138,7 @@ Dagster에는 Step 실행을 Celery Queue를 거쳐 처리하는 Celery K8s Run 
 
 <!-- 한계 → 대응 서사. Dagster가 Multi-tenant 플랫폼용으로 모든 걸 주지는 않지만, 관례 강제와 upstream 기여로 메울 수 있었다는 메시지 -->
 
-지금까지 소개한 것처럼 Dagster는 Multi-tenant 플랫폼을 만들기 좋은 구조를 가지고 있지만, 여러 팀과 프로젝트가 하나의 플랫폼을 함께 쓰는 데 필요한 모든 것을 기본으로 제공하지는 않아요. 저희도 운영하면서 세 가지 한계를 만났는데요. 동시에 실행하는 Run 개수를 프로젝트 단위로 제한하기 어려운 문제, 프로젝트 사이의 Asset 이름 충돌, 그리고 Web UI의 인증, 인가 부재예요. 각각 어떤 문제였고 저희가 어떻게 다루고 있는지 하나씩 공유해요.
+지금까지 소개한 것처럼 Dagster는 Multi-tenant 플랫폼을 만들기 좋은 구조를 가지고 있지만, 여러 프로젝트가 하나의 플랫폼을 함께 쓰는 데 필요한 모든 것을 기본으로 제공하지는 않아요. 저희도 운영하면서 세 가지 한계를 만났는데요. 동시에 실행하는 Run 개수를 프로젝트 단위로 제한하기 어려운 문제, 프로젝트 사이의 Asset 이름 충돌, 그리고 Web UI의 인증, 인가 부재예요. 각각 어떤 문제였고 저희가 어떻게 다루고 있는지 하나씩 공유해요.
 
 ### 동시 Run 개수 제한은 upstream 기여로 해결했어요
 
