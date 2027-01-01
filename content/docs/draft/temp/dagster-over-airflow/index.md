@@ -23,7 +23,7 @@ draft: true
 
 {{< figure caption="(그림) 여러 프로젝트가 Airflow를 쓰는 두 가지 방법과 각각의 문제" src="images/airflow-multi-tenant.png" width="900px" >}}
 
-위 그림처럼 여러 프로젝트가 Airflow를 쓰는 방법은 두 가지인데, 어느 쪽도 저희 상황에 맞지 않았어요. Airflow는 DAG의 실행 시점을 결정하는 Scheduler와 Task를 실제로 실행하는 Worker가 DAG 코드를 직접 import하는 구조라서, 하나의 Airflow를 함께 쓰면 모든 프로젝트의 코드와 Python 의존성이 Scheduler와 Worker가 사용하는 하나의 Python 환경에 함께 설치돼요. 한 프로젝트의 패키지 업그레이드가 다른 프로젝트의 파이프라인을 깨뜨릴 수 있는 거예요. <!-- TODO: KubernetesPodOperator 등 우회책과 그 한계(결국 Operator 레벨 격리일 뿐, DAG 파싱은 공유) 한 문단 -->
+위 그림처럼 여러 프로젝트가 Airflow를 쓰려면 하나의 Airflow를 함께 쓰거나 프로젝트마다 Airflow를 따로 띄워야 하는데, 어느 쪽도 저희 상황에 맞지 않았어요. Airflow는 DAG의 실행 시점을 결정하는 Scheduler와 Task를 실제로 실행하는 Worker가 DAG 코드를 직접 import하는 구조라서, 하나의 Airflow를 함께 쓰면 모든 프로젝트의 코드와 Python 의존성이 Scheduler와 Worker가 사용하는 하나의 Python 환경에 함께 설치돼요. 한 프로젝트의 패키지 업그레이드가 다른 프로젝트의 파이프라인을 깨뜨릴 수 있는 거예요. <!-- TODO: KubernetesPodOperator 등 우회책과 그 한계(결국 Operator 레벨 격리일 뿐, DAG 파싱은 공유) 한 문단 -->
 
 그렇다고 프로젝트마다 Airflow를 따로 띄우면 격리는 되지만, 운영해야 하는 Airflow가 프로젝트 수만큼 늘어나요. 적은 인원으로 여러 팀의 파이프라인을 받치려는 저희에게는 맞지 않는 선택지였어요.
 
