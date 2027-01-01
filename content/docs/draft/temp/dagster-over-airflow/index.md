@@ -45,7 +45,7 @@ MWAA는 운영 부담은 줄여주지만, 앞서 말씀드린 Airflow의 구조�
 
 {{< figure caption="(그림) Dagster의 Control Plane과 프로젝트별 Code Server 분리 구조" src="images/dagster-code-server.png" width="900px" >}}
 
-위 그림처럼 Dagster는 Web UI와 API를 제공하는 Webserver와 스케줄링을 담당하는 Daemon으로 이루어진 Control Plane과, 각 프로젝트의 파이프라인 코드를 담는 Code Server가 완전히 분리된 프로세스로 동작하고, 둘은 gRPC로만 통신해요. 덕분에 프로젝트별 Code Server는 서로 다른 Python 패키지와 의존성을 가질 수 있고, 한 프로젝트가 올린 패키지가 다른 프로젝트와 Control Plane에는 아무 영향을 주지 않아요.
+위 그림처럼 Dagster는 API Server와 Web UI를 제공하는 Webserver와 스케줄링을 담당하는 Daemon으로 이루어진 Control Plane과, 각 프로젝트의 파이프라인 코드를 담는 Code Server가 완전히 분리된 프로세스로 동작하고, 둘은 gRPC로만 통신해요. 덕분에 프로젝트별 Code Server는 서로 다른 Python 패키지와 의존성을 가질 수 있고, 한 프로젝트가 올린 패키지가 다른 프로젝트와 Control Plane에는 아무 영향을 주지 않아요.
 
 참고로 Dagster 공식 문서에서는 Code Server가 담고 있는 코드 묶음을 Code Location이라고 부르는데, 이 글에서는 구분 없이 Code Server로 통일해서 쓸게요.
 
