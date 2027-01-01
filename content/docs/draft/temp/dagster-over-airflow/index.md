@@ -9,9 +9,9 @@ draft: true
 
 안녕하세요. SRE팀 클러스터 파트에서 근무하고 있는 Ssup(썹)이에요. 저희 클러스터 파트는 AWS EKS 클러스터 운영부터 Istio 기반의 서비스 메쉬 네트워크 구성, Prometheus, Loki와 같은 모니터링 컴포넌트 관리까지 다양한 업무를 담당하고 있어요.
 
-그런 저희 파트가 최근에는 여러 팀이 함께 쓰는 데이터 파이프라인 플랫폼도 만들어 운영하고 있어요. 당근에는 그동안 공용 데이터 파이프라인 플랫폼이 없어서 관련 요구사항이 종종 SRE팀으로 들어왔고, 그 무렵 Dagster를 운영해 달라는 제안도 받았거든요.
+그런 저희 파트가 최근에는 여러 팀이 함께 쓰는 데이터 파이프라인 플랫폼도 만들어 운영하고 있어요. 당근에는 그동안 공용 데이터 파이프라인 플랫폼이 없어서 데이터 파이프라인 관련 요구사항이 종종 SRE팀으로 들어왔거든요. 그러던 중 Dagster를 운영해 달라는 제안을 받았고, 이를 계기로 데이터 파이프라인 플랫폼 검토를 시작했어요.
 
-다만 데이터 파이프라인 분야에서는 Airflow가 사실상 표준이다 보니, 저희는 Airflow를 우선순위에 두고 Dagster를 함께 검토했는데요. 검토 결과 Dagster가 기능뿐 아니라 운영 관점에서도 큰 이점이 있다고 판단해서 Dagster를 선택하게 됐어요.
+다만 데이터 파이프라인 분야에서는 Airflow가 사실상 표준이다 보니, 저희는 Airflow를 우선순위에 두고 Dagster를 함께 검토했는데요. 검토 결과 Dagster가 기능뿐 아니라 운영 관점에서도 큰 이점이 있다고 판단해서, 결국 처음 제안받은 대로 Dagster를 선택하게 됐어요.
 
 이번 글에서는 저희가 Airflow가 아니라 Dagster를 선택한 이유를, 데이터 파이프라인을 작성하는 사람의 관점이 아니라 데이터 파이프라인 플랫폼을 제공하는 사람의 관점에서 소개하려고 해요.
 
@@ -22,7 +22,6 @@ draft: true
 선택지는 두 가지였는데요. EKS 위에 직접 올리는 Airflow on EKS와, AWS의 매니지드 서비스인 MWAA였어요. 그런데 검토하면서 사례를 찾아볼수록, 하나의 Airflow를 여러 팀이 함께 쓰는 Multi-tenant 환경에서는 운영 어려움이 많다는 것을 알게 됐어요. 이 글에서는 파이프라인을 올리고 격리하는 단위를 프로젝트라고 부를게요. 보통 한 팀이 하나의 프로젝트를 운영하지만, 한 팀이 성격이 다른 여러 프로젝트를 운영하기도 하거든요.
 
 {{< figure caption="(그림) 여러 프로젝트가 Airflow를 쓰는 두 가지 방법과 각각의 문제" src="images/airflow-multi-tenant.png" width="900px" >}}
-<!-- 초안 그림: images/generate_figures.py로 생성. Medium 발행시 디자인 다듬기 -->
 
 위 그림처럼 여러 프로젝트가 Airflow를 쓰는 방법은 두 가지인데, 어느 쪽도 저희 상황에 맞지 않았어요. Airflow는 DAG의 실행 시점을 결정하는 Scheduler와 Task를 실제로 실행하는 Worker가 DAG 코드를 직접 import하는 구조라서, 하나의 Airflow를 함께 쓰면 모든 프로젝트의 코드와 Python 의존성이 Scheduler와 Worker가 사용하는 하나의 Python 환경에 함께 설치돼요. 한 프로젝트의 패키지 업그레이드가 다른 프로젝트의 파이프라인을 깨뜨릴 수 있는 거예요. <!-- TODO: KubernetesPodOperator 등 우회책과 그 한계(결국 Operator 레벨 격리일 뿐, DAG 파싱은 공유) 한 문단 -->
 
@@ -46,7 +45,9 @@ MWAA는 운영 부담은 줄여주지만, 앞서 말씀드린 Airflow의 구조�
 
 {{< figure caption="(그림) Dagster의 Control Plane과 프로젝트별 Code Server 분리 구조" src="images/dagster-code-server.png" width="900px" >}}
 
-위 그림처럼 Dagster는 Web UI와 API를 제공하는 Webserver와 스케줄링을 담당하는 Daemon으로 이루어진 Control Plane과, 각 프로젝트의 파이프라인 코드를 담는 Code Server가 완전히 분리된 프로세스로 동작하고, 둘은 gRPC로만 통신해요. 덕분에 프로젝트별 Code Server는 서로 다른 Python 패키지와 의존성을 가질 수 있고, 한 프로젝트가 올린 패키지가 다른 프로젝트와 Control Plane에는 아무 영향을 주지 않아요. 참고로 Dagster 공식 문서에서는 Code Server가 담고 있는 코드 묶음을 Code Location이라고 부르는데, 이 글에서는 구분 없이 Code Server로 통일해서 쓸게요.
+위 그림처럼 Dagster는 Web UI와 API를 제공하는 Webserver와 스케줄링을 담당하는 Daemon으로 이루어진 Control Plane과, 각 프로젝트의 파이프라인 코드를 담는 Code Server가 완전히 분리된 프로세스로 동작하고, 둘은 gRPC로만 통신해요. 덕분에 프로젝트별 Code Server는 서로 다른 Python 패키지와 의존성을 가질 수 있고, 한 프로젝트가 올린 패키지가 다른 프로젝트와 Control Plane에는 아무 영향을 주지 않아요.
+
+참고로 Dagster 공식 문서에서는 Code Server가 담고 있는 코드 묶음을 Code Location이라고 부르는데, 이 글에서는 구분 없이 Code Server로 통일해서 쓸게요.
 
 버전도 마찬가지예요. Code Server와 Control Plane은 Dagster 버전을 서로 다르게 가져갈 수 있어요. gRPC 인터페이스의 하위 호환이 보장되는 것은 아니지만, 일반적으로 인터페이스가 잘 바뀌지 않아서 실제 운영에서 문제가 되지 않았어요. <!-- TODO: 운영 중 경험한 버전 조합 예시 --> Control Plane 업그레이드와 프로젝트별 코드 배포가 서로를 막지 않는 것도 같은 이유예요. Airflow에서 가장 걱정했던 "모든 프로젝트가 하나의 Python 환경을 공유하는 문제"가 Dagster에서는 구조적으로 존재하지 않는 셈이에요.
 
