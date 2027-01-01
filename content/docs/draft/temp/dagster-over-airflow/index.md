@@ -145,7 +145,7 @@ Dagster에는 Step 실행을 Celery Queue를 거쳐 처리하는 Celery K8s Run 
 
 동시에 실행하는 Run 개수를 프로젝트 단위로 제한하기 어려운 문제가 있었어요. 한 프로젝트의 Run이 몰릴 때 다른 프로젝트에 영향이 가지 않으려면 프로젝트(Code Server) 단위의 동시 실행 Run 개수 제한이 필요한데요. Dagster의 Tag 기반 Run 동시성 제한을 쓰려면 모든 Run에 프로젝트를 식별하는 Tag가 있어야 하는데, 당시에는 프로젝트를 식별할 수 있는 Tag가 자동으로 붙지 않아서 프로젝트마다 Tag를 수동으로 달아야 했어요.
 
-그래서 Run에 `dagster/code_location` 시스템 Tag가 자동으로 붙도록 [upstream에 직접 기여](https://github.com/dagster-io/dagster/pull/32715)했고, 지금은 이 Tag에 동시성 제한을 걸어 프로젝트 단위로 동시 Run 수를 제어하고 있어요.
+그래서 Run에 `dagster/code_location` 시스템 Tag가 자동으로 붙도록 [upstream에 직접 기여](https://github.com/dagster-io/dagster/pull/32715)했고, 지금은 Dagster Daemon이 제공하는 Tag 기반 동시성 제한을 이 Tag에 걸어 프로젝트 단위로 동시 Run 수를 제어하고 있어요. Daemon이 대기열에서 Run을 꺼내 실행할 때 같은 Tag를 가진 실행 중인 Run 개수를 확인하고, 제한에 도달해 있으면 실행을 미루는 방식이에요.
 
 ### Asset 이름 충돌은 Prefix 규칙으로 막아요
 
