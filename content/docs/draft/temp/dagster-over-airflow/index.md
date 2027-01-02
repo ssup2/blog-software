@@ -21,7 +21,7 @@ draft: true
 
 선택지는 두 가지였는데요. EKS 위에 직접 올리는 Airflow on EKS와, AWS의 매니지드 서비스인 MWAA였어요. 그런데 검토하면서 사례를 찾아볼수록, 하나의 Airflow를 여러 프로젝트가 함께 쓰는 Multi-tenant 환경에서는 운영 어려움이 많다는 것을 알게 됐어요.
 
-{{< figure caption="(그림) 여러 프로젝트가 Airflow를 쓰는 두 가지 방법과 각각의 문제" src="images/airflow-multi-tenant.png" width="900px" >}}
+{{< figure caption="(그림) 여러 프로젝트가 Airflow를 쓰는 두 가지 방법과 각각의 문제" src="images/airflow-multi-tenant.png" width="600px" >}}
 
 위 그림처럼 여러 프로젝트가 Airflow를 쓰는 첫 번째 방법은 하나의 Airflow를 함께 쓰는 거예요. 그런데 Airflow는 DAG의 실행 시점을 결정하는 Scheduler와 Task를 실제로 실행하는 Worker가 DAG 코드를 직접 import하는 구조라서, 모든 프로젝트의 코드와 Python 의존성이 Scheduler와 Worker가 사용하는 하나의 Python 환경에 함께 설치돼요. 한 프로젝트의 패키지 업그레이드가 다른 프로젝트의 파이프라인을 깨뜨릴 수 있는 거예요. <!-- TODO: KubernetesPodOperator 등 우회책과 그 한계(결국 Operator 레벨 격리일 뿐, DAG 파싱은 공유) 한 문단 -->
 
